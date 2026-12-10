@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -22,6 +23,12 @@ public partial class MainWindow : Window
     private bool _closed;
     private string? _settingsWarning;
     private ICollectionView? _view;
+    private ObservableCollection<TeamCityBuild>? _buildRows;
+    private bool _releaseCountsAvailable;
+    private string? _releaseWarning;
+    private readonly ReleaseStore _releaseStore = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "BadWolfTeamCity", "releases.sqlite3"));
     private TrayController? _tray;
     private WindowState _restoreState = WindowState.Normal;
     private static readonly BuildConfiguration AllConfigurations = new("", "All configurations");
@@ -232,12 +239,30 @@ public partial class MainWindow : Window
         ClearBuilds();
         if (_client is null || Projects.SelectedItem is not TeamCityProject project) return;
         var config = Configurations.SelectedItem as BuildConfiguration;
+        var server = _client.Server.AbsoluteUri;
         var rows = await _client.GetBuildsAsync(project.Id,
             string.IsNullOrEmpty(config?.Id) ? null : config.Id,
             HistorySize.SelectedItem is int size ? size : 100, ct);
         ct.ThrowIfCancellationRequested();
-        BuildGrid.ItemsSource = rows;
-        _view = CollectionViewSource.GetDefaultView(rows);
+
+        IReadOnlyDictionary<long, int>? counts = null;
+        try
+        {
+            counts = await Task.Run(() => _releaseStore.GetReleaseCounts(server), ct);
+            ct.ThrowIfCancellationRequested();
+            _releaseCountsAvailable = true;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            // A local database error must not prevent browsing TeamCity builds.
+            _releaseWarning = "Release metadata unavailable: " + ex.Message;
+        }
+
+        _buildRows = new ObservableCollection<TeamCityBuild>(rows.Select(build =>
+            build with { ReleaseCount = counts is null ? null : counts.GetValueOrDefault(build.Id) }));
+        BuildGrid.ItemsSource = _buildRows;
+        _view = CollectionViewSource.GetDefaultView(_buildRows);
         _view.Filter = MatchesFilter;
         ShowCount();
     }
@@ -264,6 +289,9 @@ public partial class MainWindow : Window
     private void ClearBuilds()
     {
         _view = null;
+        _buildRows = null;
+        _releaseCountsAvailable = false;
+        _releaseWarning = null;
         BuildGrid.ItemsSource = null;
         UpdateButtons();
     }
@@ -271,6 +299,8 @@ public partial class MainWindow : Window
     private bool MatchesFilter(object item)
     {
         if (item is not TeamCityBuild b) return false;
+        if (_releaseCountsAvailable && OnlyReleasedBuilds.IsChecked == true && !b.HasReleases)
+            return false;
         var filter = FilterInput.Text.Trim();
         return filter.Length == 0 || new[] { b.Configuration, b.Version, b.Number, b.Branch, b.Status,
             b.State, b.Id.ToString(), b.Revision }.Any(s => s.Contains(filter, StringComparison.OrdinalIgnoreCase));
@@ -278,10 +308,15 @@ public partial class MainWindow : Window
 
     private void ShowCount()
     {
-        if (_view is not null) StatusText.Text = $"{_view.Cast<object>().Count()} / {(BuildGrid.ItemsSource?.Cast<object>().Count() ?? 0)} builds shown";
+        if (_view is null) return;
+        StatusText.Text = $"{_view.Cast<object>().Count()} / {_buildRows?.Count ?? 0} builds shown";
+        if (_releaseWarning is not null) StatusText.Text += " | " + _releaseWarning;
     }
 
-    private void Filter_Changed(object sender, TextChangedEventArgs e)
+    private void Filter_Changed(object sender, TextChangedEventArgs e) => ApplyFilters();
+    private void ReleaseFilter_Changed(object sender, RoutedEventArgs e) => ApplyFilters();
+
+    private void ApplyFilters()
     {
         if (!_ready || _view is null) return;
         _view.Refresh();
@@ -297,6 +332,7 @@ public partial class MainWindow : Window
             BuildGrid.SelectedItem is TeamCityBuild { State: "finished" or "running" };
         ReleaseButton.IsEnabled = !_busy && _client is not null &&
             BuildGrid.SelectedItem is TeamCityBuild { Id: > 0 };
+        OnlyReleasedBuilds.IsEnabled = !_busy && _view is not null && _releaseCountsAvailable;
         ExportButton.IsEnabled = !_busy && _view?.IsEmpty == false;
     }
 
@@ -327,13 +363,31 @@ public partial class MainWindow : Window
         if (_busy || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build || build.Id <= 0) return;
         try
         {
-            var database = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "BadWolfTeamCity", "releases.sqlite3");
-            var store = new ReleaseStore(database);
-            var dialog = new ReleaseWindow(store, _client.Server.AbsoluteUri, build) { Owner = this };
-            if (dialog.ShowDialog() == true) StatusText.Text = "Release links saved.";
+            var dialog = new ReleaseWindow(_releaseStore, _client.Server.AbsoluteUri, build) { Owner = this };
+            if (dialog.ShowDialog() == true)
+            {
+                UpdateReleaseCount(build.Id, dialog.SavedReleaseCount);
+                ShowCount();
+            }
         }
         catch (Exception ex) { StatusText.Text = "Could not open release details: " + ex.Message; }
+    }
+
+    private void UpdateReleaseCount(long buildId, int count)
+    {
+        if (_buildRows is null || _view is null) return;
+        for (var index = 0; index < _buildRows.Count; index++)
+        {
+            var previous = _buildRows[index];
+            if (previous.Id != buildId) continue;
+            var updated = previous with { ReleaseCount = count };
+            _buildRows[index] = updated;
+            // Keep the selection when it still passes both filters.
+            // If the last release was deleted under the release filter, the row disappears.
+            if (_view.Contains(updated)) BuildGrid.SelectedItem = updated;
+            break;
+        }
+        UpdateButtons();
     }
 
     private void Export_Click(object sender, RoutedEventArgs e)

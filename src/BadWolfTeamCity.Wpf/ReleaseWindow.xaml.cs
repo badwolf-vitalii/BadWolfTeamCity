@@ -18,6 +18,7 @@ public partial class ReleaseWindow : Window
     private DraftRelease? _selected;
     private bool _ready;
     private bool _updatingEditor;
+    public int SavedReleaseCount { get; private set; }
 
     // The entire dialog is a draft. Changing selection never commits or discards edits.
     private sealed class DraftRelease : INotifyPropertyChanged
@@ -165,6 +166,7 @@ public partial class ReleaseWindow : Window
         try
         {
             _store.Save(_server, _buildId, records, _original);
+            SavedReleaseCount = records.Count;
             DialogResult = true;
         }
         catch (Exception ex) { ShowError("Could not save releases: " + ex.Message); }

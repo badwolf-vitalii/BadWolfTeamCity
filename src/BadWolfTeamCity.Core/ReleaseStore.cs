@@ -99,6 +99,26 @@ public sealed class ReleaseStore
         return result;
     }
 
+    /// <summary>Read all release counts for one server in a single indexed query.</summary>
+    public IReadOnlyDictionary<long, int> GetReleaseCounts(string server)
+    {
+        var normalizedServer = TeamCityClient.NormalizeServer(server).AbsoluteUri;
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT build_id, COUNT(*)
+            FROM build_releases
+            WHERE server_url = $server
+            GROUP BY build_id;
+            """;
+        command.Parameters.AddWithValue("$server", normalizedServer);
+        using var reader = command.ExecuteReader();
+        var counts = new Dictionary<long, int>();
+        while (reader.Read())
+            counts.Add(reader.GetInt64(0), checked((int)reader.GetInt64(1)));
+        return counts;
+    }
+
     public IReadOnlyList<BuildRelease> Load(string server, long buildId)
     {
         var normalizedServer = NormalizeKey(server, buildId);

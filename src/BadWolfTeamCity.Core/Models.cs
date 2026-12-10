@@ -14,6 +14,9 @@ public sealed record TeamCityBuild(
     string Branch, string Status, string State, DateTimeOffset? Queued,
     DateTimeOffset? Started, DateTimeOffset? Finished, string Revision)
 {
+    // Populated from local release metadata; null means the database could not be read.
+    public int? ReleaseCount { get; init; }
+    public bool HasReleases => ReleaseCount > 0;
     public DateTime? FinishedLocal => Finished?.LocalDateTime;
     public string DisplayStatus => State == "finished" ? Status :
         string.IsNullOrEmpty(State) ? Status : State;

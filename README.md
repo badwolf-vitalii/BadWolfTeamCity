@@ -26,6 +26,8 @@ Select a build and click **Artifacts...** to browse the published files. Open fo
 
 ## Release links
 
+A green tag icon beside the version identifies a build with one or more locally saved releases. Hover over the icon to see the release count. Enable **Only builds with releases** to restrict the loaded build history to those builds; this combines with the text filter and applies to JSON export as well. The history size and project/configuration selection still limit the loaded builds. Icons and filtering update immediately after saving the release dialog, including when the last release is deleted. Refresh reloads release counts from SQLite. If the database cannot be read, build history remains available and the release-only filter is disabled until a successful refresh. Exported build rows include the locally known release count (null if unavailable).
+
 Select a build and click **Release** (Alt+R). The dialog displays the build's configuration, normalized version, original build number, branch and ID. A single build can have multiple releases, each with a user-defined **Release configuration** name and its own links. Select a release in the list to edit it, use **Add** to create another, or **Delete** to remove the selected release from the draft. For each release you can independently assign:
 
 - **Jira release**: the URL of an existing Jira release.

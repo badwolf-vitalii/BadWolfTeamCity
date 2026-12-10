@@ -15,6 +15,47 @@ public sealed class ReleaseStoreTests : IDisposable
         new(Guid.NewGuid(), configuration, links ?? new ReleaseLinks());
 
     [Fact]
+    public void ReleaseCountsAreGroupedByBuildAndScopedToServer()
+    {
+        Store.Save(Server, 42, [Release("A"), Release("B")]);
+        Store.Save(Server, 43, [Release("C")]);
+        Store.Save("https://other.example.test/ci", 42, [Release("D")]);
+        var counts = Store.GetReleaseCounts("https://EXAMPLE.test:443/ci/");
+        Assert.Equal(2, counts.Count);
+        Assert.Equal(2, counts[42]);
+        Assert.Equal(1, counts[43]);
+        Assert.False(counts.ContainsKey(44));
+        Assert.Equal(1, Assert.Single(Store.GetReleaseCounts("https://other.example.test/ci")).Value);
+        Assert.Empty(Store.GetReleaseCounts("https://example.test/other"));
+    }
+
+    [Fact]
+    public void ReleaseCountsReflectAddsAndDeletesIncludingNamedReleasesWithoutLinks()
+    {
+        Assert.Empty(Store.GetReleaseCounts(Server));
+        var first = Release("A");
+        var second = Release("B");
+        Store.Save(Server, 42, [first, second]);
+        Assert.Equal(2, Store.GetReleaseCounts(Server)[42]);
+        Store.Save(Server, 42, [second]);
+        Assert.Equal(1, Store.GetReleaseCounts(Server)[42]);
+        Store.Save(Server, 42, []);
+        Assert.Empty(Store.GetReleaseCounts(Server));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(3, true)]
+    public void BuildReleaseMarkerReflectsSavedReleaseCount(int? count, bool expected)
+    {
+        var build = new TeamCityBuild(42, "App", "Application", "12#1.2.3", "", "", "", null, null, null, "")
+            { ReleaseCount = count };
+        Assert.Equal(expected, build.HasReleases);
+    }
+
+    [Fact]
     public void MissingBuildHasNoReleases()
     {
         Assert.Empty(Store.Load(Server, 42));
@@ -154,6 +195,10 @@ public sealed class ReleaseStoreTests : IDisposable
                 """;
             command.ExecuteNonQuery();
         }
+        var counts = Store.GetReleaseCounts(Server);
+        Assert.Equal(2, counts.Count);
+        Assert.Equal(1, counts[42]);
+        Assert.Equal(1, counts[43]);
         var migrated = Assert.Single(Store.Load(Server, 42));
         Assert.Equal("Default", migrated.Configuration);
         Assert.NotEqual(Guid.Empty, migrated.Id);
