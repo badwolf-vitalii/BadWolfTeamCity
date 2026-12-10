@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using BadWolfTeamCity.Kit.Abstractions;
 
 namespace BadWolfTeamCity.Core;
 
@@ -57,6 +58,25 @@ public sealed class ReleaseStore
         return (current, legacy);
     }
 
+    private static HashSet<string> ReleaseColumns(SqliteConnection connection, SqliteTransaction? transaction = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "PRAGMA table_info(build_releases);";
+        using var reader = command.ExecuteReader();
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (reader.Read()) columns.Add(reader.GetString(1));
+        return columns;
+    }
+
+    private static readonly string[] LocalKitColumns = ["local_kit", "publication_profile", "publication_version"];
+
+    private static bool HasLocalKitColumns(SqliteConnection connection, SqliteTransaction? transaction = null)
+    {
+        var columns = ReleaseColumns(connection, transaction);
+        return LocalKitColumns.All(columns.Contains);
+    }
+
     internal SqliteConnection Open()
     {
         if (_createIfMissing) Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
@@ -83,7 +103,7 @@ public sealed class ReleaseStore
             }
 
             var schema = GetSchema(connection);
-            if (schema.Current && !schema.Legacy) return connection;
+            if (schema.Current && !schema.Legacy && (IsReadOnly || HasLocalKitColumns(connection))) return connection;
             if (IsReadOnly && schema.Legacy)
                 throw new InvalidOperationException("The release database must be migrated by an editor before opening it read-only.");
             if (!_createIfMissing && !schema.Current && !schema.Legacy)
@@ -93,7 +113,7 @@ public sealed class ReleaseStore
             // migration is serialized, with a second check under the write lock.
             using var transaction = connection.BeginTransaction();
             schema = GetSchema(connection, transaction);
-            if (schema.Current && !schema.Legacy)
+            if (schema.Current && !schema.Legacy && HasLocalKitColumns(connection, transaction))
             {
                 transaction.Commit();
                 return connection;
@@ -111,12 +131,24 @@ public sealed class ReleaseStore
                     jira_release TEXT NOT NULL,
                     confluence_release_notes TEXT NOT NULL,
                     kit TEXT NOT NULL,
+                    local_kit TEXT NOT NULL DEFAULT '',
+                    publication_profile TEXT NOT NULL DEFAULT '',
+                    publication_version TEXT NOT NULL DEFAULT '',
                     sort_order INTEGER NOT NULL,
                     updated_utc TEXT NOT NULL,
                     PRIMARY KEY (server_url, build_id, release_id)
                 );
                 """;
             command.ExecuteNonQuery();
+
+            // Additive migration of existing databases. Older read-only clients
+            // can still open them; new read-only clients never read local paths.
+            var columns = ReleaseColumns(connection, transaction);
+            foreach (var column in LocalKitColumns.Where(c => !columns.Contains(c)))
+            {
+                command.CommandText = "ALTER TABLE build_releases ADD COLUMN " + column + " TEXT NOT NULL DEFAULT '';";
+                command.ExecuteNonQuery();
+            }
 
             // The first release feature stored just one set of links per build.
             // Copy all old rows and remove the old table in a single transaction.
@@ -156,21 +188,28 @@ public sealed class ReleaseStore
     }
 
     private static IReadOnlyList<BuildRelease> Read(SqliteConnection connection, SqliteTransaction? transaction,
-        string normalizedServer, long buildId)
+        string normalizedServer, long buildId, bool includeLocalKit)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         BindKey(command, normalizedServer, buildId);
-        command.CommandText = """
-            SELECT release_id, configuration, jira_release, confluence_release_notes, kit
-            FROM build_releases WHERE server_url = $server AND build_id = $id
-            ORDER BY sort_order, release_id;
-            """;
+        // A viewer can also open a database from before the local-kit migration.
+        var localColumns = includeLocalKit ? ", local_kit, publication_profile, publication_version" : ", '', '', ''";
+        command.CommandText = "SELECT release_id, configuration, jira_release, confluence_release_notes, kit" +
+            localColumns + " FROM build_releases WHERE server_url = $server AND build_id = $id ORDER BY sort_order, release_id;";
         using var reader = command.ExecuteReader();
         var result = new List<BuildRelease>();
         while (reader.Read())
+        {
+            var profile = reader.GetString(6);
+            var version = reader.GetString(7);
             result.Add(new BuildRelease(Guid.ParseExact(reader.GetString(0), "N"), reader.GetString(1),
-                new ReleaseLinks(reader.GetString(2), reader.GetString(3), reader.GetString(4))));
+                new ReleaseLinks(reader.GetString(2), reader.GetString(3), reader.GetString(4)))
+            {
+                LocalKit = reader.GetString(5),
+                Publication = profile.Length == 0 && version.Length == 0 ? null : new KitPublicationInfo(profile, version)
+            });
+        }
         return result;
     }
 
@@ -198,7 +237,7 @@ public sealed class ReleaseStore
     {
         var normalizedServer = NormalizeKey(server, buildId);
         using var connection = Open();
-        return Read(connection, null, normalizedServer, buildId);
+        return Read(connection, null, normalizedServer, buildId, includeLocalKit: !IsReadOnly);
     }
 
     /// <summary>
@@ -217,7 +256,7 @@ public sealed class ReleaseStore
 
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
-        if (original is not null && !Read(connection, transaction, normalizedServer, buildId).SequenceEqual(original))
+        if (original is not null && !Read(connection, transaction, normalizedServer, buildId, includeLocalKit: true).SequenceEqual(original))
             throw new InvalidOperationException("The saved releases have changed in another window or on another computer. Reopen this dialog before editing.");
 
         using (var delete = connection.CreateCommand())
@@ -237,14 +276,17 @@ public sealed class ReleaseStore
             insert.CommandText = """
                 INSERT INTO build_releases
                     (server_url, build_id, release_id, configuration, jira_release,
-                     confluence_release_notes, kit, sort_order, updated_utc)
-                VALUES ($server, $id, $release, $configuration, $jira, $notes, $kit, $order, $updated);
+                     confluence_release_notes, kit, local_kit, publication_profile, publication_version, sort_order, updated_utc)
+                VALUES ($server, $id, $release, $configuration, $jira, $notes, $kit, $local, $profile, $version, $order, $updated);
                 """;
             insert.Parameters.AddWithValue("$release", release.Id.ToString("N"));
             insert.Parameters.AddWithValue("$configuration", release.Configuration);
             insert.Parameters.AddWithValue("$jira", release.Links.JiraRelease);
             insert.Parameters.AddWithValue("$notes", release.Links.ConfluenceReleaseNotes);
             insert.Parameters.AddWithValue("$kit", release.Links.Kit);
+            insert.Parameters.AddWithValue("$local", release.LocalKit);
+            insert.Parameters.AddWithValue("$profile", release.Publication?.Profile ?? "");
+            insert.Parameters.AddWithValue("$version", release.Publication?.Version ?? "");
             insert.Parameters.AddWithValue("$order", index);
             insert.Parameters.AddWithValue("$updated", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             insert.ExecuteNonQuery();

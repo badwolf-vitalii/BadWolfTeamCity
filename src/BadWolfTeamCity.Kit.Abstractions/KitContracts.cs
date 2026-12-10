@@ -6,7 +6,7 @@ public interface IKitBuilder
     /// <summary>
     /// Called for the selected release on the UI dispatcher. Do not block it.
     /// Return null for cancellation or no completed kit. A successful result is
-    /// presented as an unsaved release link, not committed to the database.
+    /// presented as an unsaved local kit path, not committed to the database.
     /// The implementation owns packaging, destination selection and cleanup.
     /// </summary>
     Task<KitBuildResult?> BuildAsync(KitBuildContext context,
@@ -23,8 +23,30 @@ public sealed record KitBuildInfo(string Server, long Id, string ConfigurationId
 public sealed record KitReleaseInfo(Guid Id, string Configuration, string JiraRelease,
     string ConfluenceReleaseNotes, string ExistingKit);
 
-/// <summary>Absolute Windows path, UNC path, file URL or HTTP(S) URL of the prepared kit.</summary>
-public sealed record KitBuildResult(string KitLocation);
+/// <summary>Absolute filesystem path of the prepared local kit.</summary>
+public sealed record KitBuildResult(string KitLocation)
+{
+    public KitPublicationInfo? Publication { get; init; }
+}
+
+/// <summary>Provider-defined profile and effective kit version, not necessarily the original build version.</summary>
+public sealed record KitPublicationInfo(string Profile, string Version);
+
+/// <summary>Optional publishing capability of the installed kit provider.</summary>
+public interface IKitPublisher
+{
+    /// <summary>
+    /// Called on the UI dispatcher. The provider owns destination selection,
+    /// naming, copying and cleanup. Return null if cancelled. Do not modify
+    /// release metadata directly. Return the published directory, not the file.
+    /// </summary>
+    Task<KitPublishResult?> PublishAsync(KitPublishContext context,
+        IProgress<string> progress, CancellationToken cancellationToken);
+}
+
+public sealed record KitPublishContext(string LocalKit, KitPublicationInfo? Publication,
+    KitBuildInfo Build, KitReleaseInfo Release);
+public sealed record KitPublishResult(string KitDirectory);
 
 /// <summary>Opaque artifact IDs are scoped to this build and this invocation.</summary>
 public sealed record KitArtifact(string Id, string Name, long? Size, bool CanDownload, bool CanBrowse);

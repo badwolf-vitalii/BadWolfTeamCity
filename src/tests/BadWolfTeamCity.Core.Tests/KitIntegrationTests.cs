@@ -61,6 +61,13 @@ public sealed class KitIntegrationTests
         var prepared = await result.Builder.BuildAsync(context, progress, CancellationToken.None);
         Assert.Equal(@"C:\test\kit.zip", prepared?.KitLocation);
         Assert.Equal("Example configuration", progress.Message);
+        Assert.Equal(new KitPublicationInfo("fixture", "1.2.3.5"), prepared!.Publication);
+        var publisher = Assert.IsAssignableFrom<IKitPublisher>(result.Builder);
+        var published = await publisher.PublishAsync(
+            new KitPublishContext(prepared.KitLocation, prepared.Publication, context.Build, context.Release),
+            progress, CancellationToken.None);
+        Assert.Equal(@"C:\test\published", published?.KitDirectory);
+        Assert.Equal("1.2.3.5", progress.Message);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             result.Builder.BuildAsync(context, progress, new CancellationToken(true)));
     }
