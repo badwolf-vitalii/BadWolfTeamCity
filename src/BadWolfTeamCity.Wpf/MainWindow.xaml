@@ -1,0 +1,134 @@
+<Window x:Class="BadWolfTeamCity.Wpf.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource AppWindowStyle}"
+        Title="BadWolfTeamCity" Height="740" Width="1180"
+        MinHeight="480" MinWidth="780" WindowStartupLocation="CenterScreen"
+        Loaded="Window_Loaded" PreviewKeyDown="Window_KeyDown" StateChanged="Window_StateChanged" Closed="Window_Closed">
+  <Grid Margin="16">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <Border Grid.Row="0" Background="{DynamicResource HeaderBrush}" CornerRadius="8" Padding="12,8" Margin="0,0,0,10">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock x:Name="MonitorStatus" Visibility="Collapsed" VerticalAlignment="Center"
+                     Margin="0,0,10,0" Foreground="{DynamicResource HeaderMutedBrush}"/>
+          <Button x:Name="TeamCityBrandLink" Style="{StaticResource HeaderButtonStyle}"
+                  Padding="4,2" Margin="0,0,4,0" Click="TeamCityBrandLink_Click"
+                  ToolTip="TeamCity by JetBrains — official product website"
+                  AutomationProperties.Name="About JetBrains TeamCity">
+            <Image Source="pack://application:,,,/Assets/TeamCity.ico" Width="20" Height="20"/>
+          </Button>
+          <TextBlock x:Name="ServerVersion" Text="Not connected" VerticalAlignment="Center" Margin="0,0,8,0"
+                     Foreground="{DynamicResource HeaderMutedBrush}"/>
+          <Button x:Name="ConnectionToggle" Style="{StaticResource HeaderButtonStyle}" Content="Hide connection"
+                  Click="ConnectionToggle_Click" ToolTip="Show or hide the TeamCity connection settings"/>
+          <Button x:Name="DatabaseButton" Style="{StaticResource HeaderButtonStyle}" Content="Database..."
+                  Click="Database_Click" ToolTip="Release database settings (F10)"/>
+          <Button x:Name="ThemeToggle" Style="{StaticResource ThemeToggleButtonStyle}" Content="☾ Dark"
+                  Click="ThemeToggle_Click" ToolTip="Switch light/dark appearance"
+                  AutomationProperties.Name="Switch light/dark appearance"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Image Source="pack://application:,,,/Assets/AppIcon.ico" Width="30" Height="30" Margin="0,0,8,0"/>
+          <TextBlock x:Name="Header" FontSize="20" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <Border x:Name="ConnectionPanel" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="10" Margin="0,0,0,10">
+      <Grid x:Name="ConnectionControls">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="2*"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock Grid.Column="0" Text="TeamCity server (HTTPS)" Margin="0,0,8,4"/>
+        <TextBlock Grid.Column="1" Text="Access token" Margin="0,0,8,4"/>
+        <TextBox x:Name="ServerInput" TextChanged="Server_Changed" Grid.Row="1" Grid.Column="0" Margin="0,0,8,0"/>
+        <PasswordBox x:Name="TokenInput" PasswordChanged="Token_Changed" Grid.Row="1" Grid.Column="1"/>
+        <Button Grid.Row="1" Grid.Column="2" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" Click="Connect_Click" IsDefault="True"/>
+        <CheckBox x:Name="RememberToken" Grid.Row="2" Grid.Column="1" Margin="0,7,0,0"
+                  Content="Remember token on this PC" Unchecked="RememberToken_Unchecked"/>
+      </Grid>
+    </Border>
+    <Grid x:Name="SelectionControls" Grid.Row="2" Margin="0,0,0,10" IsEnabled="False">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="2*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <TextBlock Text="Project" Margin="0,0,8,4"/>
+      <TextBlock Grid.Column="1" Text="Build configuration" Margin="0,0,8,4"/>
+      <TextBlock Grid.Column="2" Text="History size" Margin="0,0,8,4"/>
+      <ComboBox x:Name="Projects" Grid.Row="1" DisplayMemberPath="DisplayName" Margin="0,0,8,0"
+                SelectionChanged="Project_Changed"/>
+      <ComboBox x:Name="Configurations" Grid.Row="1" Grid.Column="1" DisplayMemberPath="Name" Margin="0,0,8,0"
+                SelectionChanged="Configuration_Changed"/>
+      <ComboBox x:Name="HistorySize" Grid.Row="1" Grid.Column="2" Width="90" SelectionChanged="History_Changed"/>
+      <Button Grid.Row="1" Grid.Column="3" Content="Refresh (F5)" Click="Refresh_Click"/>
+    </Grid>
+    <DockPanel Grid.Row="3" Margin="0,0,0,8">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="OpenButton" Content="_Open in TeamCity" ToolTip="Open the selected build in TeamCity (Alt+O)" Click="Open_Click" IsEnabled="False"/>
+        <Button x:Name="ArtifactsButton" Content="_Artifacts..." ToolTip="Alt+A" Click="Artifacts_Click" IsEnabled="False"/>
+        <Button x:Name="ReleaseButton" Content="_Release" ToolTip="Alt+R" Click="Release_Click" IsEnabled="False"/>
+        <Button x:Name="ExportButton" Content="_Export JSON" ToolTip="Alt+E" Click="Export_Click" IsEnabled="False"/>
+      </StackPanel>
+      <CheckBox x:Name="OnlyReleasedBuilds" DockPanel.Dock="Right" Content="Only builds with releases"
+                Margin="10,0,8,0" VerticalAlignment="Center" IsEnabled="False"
+                Checked="ReleaseFilter_Changed" Unchecked="ReleaseFilter_Changed"
+                ToolTip="Show only builds with saved releases in the loaded build history"/>
+      <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Text="Filter (F3)" Margin="0,0,8,0"/>
+      <TextBox x:Name="FilterInput" TextChanged="Filter_Changed"/>
+    </DockPanel>
+    <DataGrid x:Name="BuildGrid" Grid.Row="4" AutoGenerateColumns="False" IsReadOnly="True"
+              CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Single"
+              SelectionUnit="FullRow" SelectionChanged="Build_Changed" MouseDoubleClick="Build_DoubleClick"
+              EnableRowVirtualization="True" HeadersVisibility="Column">
+      <DataGrid.Columns>
+        <DataGridTextColumn ElementStyle="{StaticResource GridTextStyle}" Header="Configuration" Binding="{Binding Configuration}" Width="1.5*"/>
+        <DataGridTemplateColumn Header="Version" SortMemberPath="Version" Width="1.3*" MinWidth="100">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate>
+              <DockPanel LastChildFill="True">
+                <Path DockPanel.Dock="Left" Width="14" Height="14" Stretch="Uniform"
+                      Margin="8,0,0,0" VerticalAlignment="Center"
+                      Stroke="{DynamicResource SuccessBrush}" StrokeThickness="1.7" StrokeLineJoin="Round"
+                      Data="M 2,2 H 8 L 15,9 L 9,15 L 2,8 Z M 5,4.5 A 1,1 0 1 1 5,6.5 A 1,1 0 1 1 5,4.5">
+                  <Path.Style>
+                    <Style TargetType="Path">
+                      <Setter Property="Visibility" Value="Hidden"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding HasReleases}" Value="True">
+                          <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Path.Style>
+                  <Path.ToolTip>
+                    <TextBlock Text="{Binding ReleaseCount, StringFormat={}{0} saved release(s)}"/>
+                  </Path.ToolTip>
+                </Path>
+                <TextBlock Style="{StaticResource GridTextStyle}" Text="{Binding Version}" Margin="5,0,9,0" ToolTip="{Binding Number}"/>
+              </DockPanel>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTextColumn ElementStyle="{StaticResource GridTextStyle}" Header="Build number" Binding="{Binding Number}" Width="2*"/>
+        <DataGridTextColumn ElementStyle="{StaticResource GridTextStyle}" Header="Branch" Binding="{Binding Branch}" Width="1.3*"/>
+        <DataGridTextColumn ElementStyle="{StaticResource GridTextStyle}" Header="Status" Binding="{Binding DisplayStatus}" Width="100"/>
+        <DataGridTextColumn ElementStyle="{StaticResource GridTextStyle}" Header="Finished (local)" Binding="{Binding FinishedLocal, StringFormat=yyyy-MM-dd HH:mm:ss}" Width="155"/>
+        <DataGridTextColumn ElementStyle="{StaticResource GridTextStyle}" Header="ID" Binding="{Binding Id}" Width="85"/>
+      </DataGrid.Columns>
+    </DataGrid>
+    <DockPanel Grid.Row="5" Margin="0,8,0,0">
+      <ProgressBar x:Name="BusyIndicator" DockPanel.Dock="Right" IsIndeterminate="True"
+                   Width="100" Height="5" Visibility="Collapsed"/>
+      <TextBlock x:Name="StatusText" Text="Enter the server URL and access token." TextWrapping="Wrap"/>
+    </DockPanel>
+  </Grid>
+</Window>

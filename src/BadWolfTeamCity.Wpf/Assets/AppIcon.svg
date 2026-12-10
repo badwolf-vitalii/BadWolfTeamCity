@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>BadWolfTeamCity application icon</title>
+  <defs><clipPath id="frame"><rect x="3" y="3" width="122" height="122" rx="25"/></clipPath></defs>
+  <g clip-path="url(#frame)">
+    <rect x="3" y="3" width="122" height="122" rx="25" fill="#16273a"/>
+    <path d="M19 18 42 35 64 27 86 35 109 18 105 56 113 75 89 97 64 115 39 97 15 75 23 56Z" fill="#c6deef"/>
+    <path d="M19 18 42 35 64 27 64 115 39 97 15 75 23 56Z" fill="#8eb9d5"/>
+    <path d="M25 27 39 40 28 49Z M103 27 89 40 100 49Z" fill="#3f6787"/>
+    <path d="M25 61 51 55 64 70 45 78 33 74Z M103 61 77 55 64 70 83 78 95 74Z" fill="#16273a"/>
+    <path d="M64 68 85 87 64 109 43 87Z" fill="#e1f0f9"/>
+    <path d="M55 83 73 83 64 92Z" fill="#16273a"/>
+    <circle cx="102" cy="101" r="25" fill="#16273a"/>
+    <circle cx="102" cy="101" r="21" fill="#128b70"/>
+    <path d="M83 104 91 96 99 104 115 87 121 94 99 116Z" fill="#f6fffc"/>
+  </g>
+</svg>
