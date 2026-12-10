@@ -293,7 +293,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_client is null || _buildRows is null || _view is null)
+        var client = _client;
+        var rows = _buildRows;
+        var view = _view;
+        if (client is null || rows is null || view is null)
         {
             StatusText.Text = "Release database settings saved.";
             return;
@@ -302,21 +305,21 @@ public partial class MainWindow : Window
         await RunAsync("Loading release metadata...", async ct =>
         {
             var selectedId = (BuildGrid.SelectedItem as TeamCityBuild)?.Id;
-            var counts = await ReadReleaseCountsAsync(_client.Server.AbsoluteUri, ct);
+            var counts = await ReadReleaseCountsAsync(client.Server.AbsoluteUri, ct);
             ct.ThrowIfCancellationRequested();
             // Keep the existing TeamCity rows and sort order; only metadata changes.
-            for (var index = 0; index < _buildRows.Count; index++)
+            for (var index = 0; index < rows.Count; index++)
             {
-                var build = _buildRows[index];
+                var build = rows[index];
                 var count = counts is null ? (int?)null : counts.GetValueOrDefault(build.Id);
                 if (build.ReleaseCount != count)
-                    _buildRows[index] = build with { ReleaseCount = count };
+                    rows[index] = build with { ReleaseCount = count };
             }
-            _view.Refresh();
+            view.Refresh();
             if (selectedId.HasValue)
             {
-                var selected = _buildRows.FirstOrDefault(b => b.Id == selectedId.Value);
-                if (selected is not null && _view.Contains(selected)) BuildGrid.SelectedItem = selected;
+                var selected = rows.FirstOrDefault(b => b.Id == selectedId.Value);
+                if (selected is not null && view.Contains(selected)) BuildGrid.SelectedItem = selected;
             }
             ShowCount();
         });
