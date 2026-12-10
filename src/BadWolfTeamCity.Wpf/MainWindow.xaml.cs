@@ -22,6 +22,8 @@ public partial class MainWindow : Window
     private bool _closed;
     private string? _settingsWarning;
     private ICollectionView? _view;
+    private TrayController? _tray;
+    private WindowState _restoreState = WindowState.Normal;
     private static readonly BuildConfiguration AllConfigurations = new("", "All configurations");
 
     public MainWindow()
@@ -34,6 +36,7 @@ public partial class MainWindow : Window
         try
         {
             _settings = SettingsStore.Load();
+            ApplyTheme();
             ServerInput.Text = _settings.Server;
             if (_settings.EncryptedToken is { Length: > 0 } encrypted)
             {
@@ -45,6 +48,72 @@ public partial class MainWindow : Window
         HistorySize.SelectedItem = new[] { 25, 50, 100, 250, 500 }.Contains(_settings.HistorySize)
             ? _settings.HistorySize : 100;
         _ready = true;
+        ApplyTheme();
+        try
+        {
+            _tray = new TrayController(Dispatcher, RestoreFromTray, Close);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Tray unavailable: " + ex.Message;
+        }
+    }
+
+    private void ApplyTheme()
+    {
+        ThemeManager.Apply(_settings.DarkTheme);
+        ThemeToggle.Content = _settings.DarkTheme ? "☀ Light" : "☾ Dark";
+    }
+
+    private void ThemeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _settings = _settings with { DarkTheme = !_settings.DarkTheme };
+        ApplyTheme();
+        try { SettingsStore.Save(_settings); }
+        catch (Exception ex) { StatusText.Text = "Could not save theme: " + ex.Message; }
+    }
+
+    private void SetConnectionExpanded(bool expanded)
+    {
+        ConnectionPanel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionToggle.Content = expanded ? "Hide connection" : "Connection...";
+    }
+
+    private void ConnectionToggle_Click(object sender, RoutedEventArgs e) =>
+        SetConnectionExpanded(ConnectionPanel.Visibility != Visibility.Visible);
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        if (!_ready || _closed) return;
+        if (WindowState != WindowState.Minimized)
+        {
+            _restoreState = WindowState;
+            return;
+        }
+        if (_tray is null) return;
+        try
+        {
+            // Make the restore entry available before removing the taskbar window.
+            _tray.ShowIcon();
+            ShowInTaskbar = false;
+            Hide();
+        }
+        catch (Exception ex)
+        {
+            ShowInTaskbar = true;
+            if (!IsVisible) Show();
+            StatusText.Text = "Could not minimize to tray: " + ex.Message;
+        }
+    }
+
+    private void RestoreFromTray()
+    {
+        if (_closed) return;
+        ShowInTaskbar = true;
+        WindowState = _restoreState;
+        if (!IsVisible) Show();
+        Activate();
+        _tray?.HideIcon();
     }
 
     private async Task RunAsync(string message, Func<CancellationToken, Task> action)
@@ -92,7 +161,7 @@ public partial class MainWindow : Window
             if (clearToken) TokenInput.Clear();
             _client?.Dispose();
             _client = null;
-            ServerVersion.Text = "";
+            ServerVersion.Text = "Not connected";
             Projects.ItemsSource = null;
             Configurations.ItemsSource = null;
             ClearBuilds();
@@ -112,12 +181,13 @@ public partial class MainWindow : Window
 
     private Task ConnectAsync() => RunAsync("Connecting to TeamCity...", async ct =>
     {
+        SetConnectionExpanded(true);
         ClearBuilds();
         Projects.ItemsSource = null;
         Configurations.ItemsSource = null;
         _client?.Dispose();
         _client = null;
-        ServerVersion.Text = "";
+        ServerVersion.Text = "Not connected";
         var candidate = new TeamCityClient(ServerInput.Text, TokenInput.Password.Trim());
         try
         {
@@ -134,6 +204,8 @@ public partial class MainWindow : Window
             await LoadConfigurationsAsync(sameServer ? _settings.ConfigurationId : null, ct);
             if (projects.Count == 0) StatusText.Text = "Connected. No accessible projects.";
             SaveSettings();
+            SetConnectionExpanded(false);
+            if (IsVisible && IsActive) FilterInput.Focus();
         }
         catch
         {
@@ -273,7 +345,8 @@ public partial class MainWindow : Window
                 EncryptedToken = RememberToken.IsChecked == true ? SettingsStore.Encrypt(TokenInput.Password.Trim()) : null,
                 ProjectId = (Projects.SelectedItem as TeamCityProject)?.Id,
                 ConfigurationId = (Configurations.SelectedItem as BuildConfiguration)?.Id,
-                HistorySize = HistorySize.SelectedItem is int count ? count : 100
+                HistorySize = HistorySize.SelectedItem is int count ? count : 100,
+                DarkTheme = _settings.DarkTheme
             };
             SettingsStore.Save(settings);
             _settings = settings;
@@ -305,6 +378,8 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs e)
     {
         _closed = true;
+        _tray?.Dispose();
+        _tray = null;
         _lifetime.Cancel();
         _client?.Dispose();
         _lifetime.Dispose();

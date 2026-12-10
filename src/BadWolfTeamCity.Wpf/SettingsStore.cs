@@ -12,6 +12,7 @@ internal sealed record ClientSettings
     public string? ProjectId { get; init; }
     public string? ConfigurationId { get; init; }
     public int HistorySize { get; init; } = 100;
+    public bool DarkTheme { get; init; }
 }
 
 internal static class SettingsStore
