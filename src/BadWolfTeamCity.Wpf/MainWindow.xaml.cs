@@ -272,7 +272,7 @@ public partial class MainWindow : Window
     {
         if (item is not TeamCityBuild b) return false;
         var filter = FilterInput.Text.Trim();
-        return filter.Length == 0 || new[] { b.Configuration, b.Number, b.Branch, b.Status,
+        return filter.Length == 0 || new[] { b.Configuration, b.Version, b.Number, b.Branch, b.Status,
             b.State, b.Id.ToString(), b.Revision }.Any(s => s.Contains(filter, StringComparison.OrdinalIgnoreCase));
     }
 

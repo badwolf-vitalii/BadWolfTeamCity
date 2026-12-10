@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace BadWolfTeamCity.Core;
 
 public sealed record TeamCityProject(string Id, string Name, string? ParentId)
@@ -15,7 +17,21 @@ public sealed record TeamCityBuild(
     public DateTime? FinishedLocal => Finished?.LocalDateTime;
     public string DisplayStatus => State == "finished" ? Status :
         string.IsNullOrEmpty(State) ? Status : State;
-    public string Version => Number.Contains('#') ? Number.Split('#')[^1] : Number;
+    private static readonly Regex BranchVersion = new(
+        @"\A(?<base>[0-9]+\.[0-9]+\.[0-9]+)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?<build>[0-9]+)\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    public string Version
+    {
+        get
+        {
+            var raw = Number[(Number.LastIndexOf('#') + 1)..];
+            // GitVersion-style branch labels sit between the base version
+            // and the final numeric build counter. Keep other formats intact.
+            var match = BranchVersion.Match(raw);
+            return match.Success ? match.Groups["base"].Value + "." + match.Groups["build"].Value : raw;
+        }
+    }
 }
 
 public sealed record TeamCityArtifact(string Name, long? Size, string? ContentHref, string? ChildrenHref)

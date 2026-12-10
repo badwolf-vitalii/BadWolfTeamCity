@@ -15,14 +15,22 @@ public sealed class ArtifactTests
 
     [Theory]
     [InlineData("12#abc123#1.2.3", "1.2.3")]
-    [InlineData("12#abc123#2.8.1-release.575", "2.8.1-release.575")]
+    [InlineData("12#abc123#2.8.1-release.575", "2.8.1.575")]
+    [InlineData("12#abc123#2.8.1-master-2-8-1.575", "2.8.1.575")]
+    [InlineData("12#abc123#2.2.0-master-atm-mifareul.280", "2.2.0.280")]
+    [InlineData("12#abc123#2.8.1.575", "2.8.1.575")]
+    [InlineData("12#abc123#2.8.1-feature.some-branch.19", "2.8.1.19")]
+    [InlineData("12#abc123#2.8.1-preview", "2.8.1-preview")]
+    [InlineData("12#abc123#custom-build.42", "custom-build.42")]
+    [InlineData("2.8.1-release.575", "2.8.1.575")]
     [InlineData("12#1.2.3", "1.2.3")]
     [InlineData("12", "12")]
     [InlineData("", "")]
-    public void VersionUsesFinalSegment(string number, string expected)
+    public void VersionUsesFinalSegmentWithoutBranchLabel(string number, string expected)
     {
         var build = new TeamCityBuild(42, "App", "Application", number, "", "", "", null, null, null, "");
         Assert.Equal(expected, build.Version);
+        Assert.Equal(number, build.Number);
     }
 
     [Fact]
