@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -74,6 +75,36 @@ public partial class MainWindow : Window
                 if (_settingsWarning is not null) StatusText.Text += " | " + _settingsWarning;
                 UpdateButtons();
             }
+        }
+    }
+
+    // Changing either credential disconnects the current session. A token entered
+    // for the previous URL is never automatically sent to a different server.
+    private void Server_Changed(object sender, TextChangedEventArgs e) => InvalidateConnection(clearToken: true);
+    private void Token_Changed(object sender, RoutedEventArgs e) => InvalidateConnection(clearToken: false);
+
+    private void InvalidateConnection(bool clearToken)
+    {
+        if (!_ready || _busy || _closed) return;
+        _ready = false;
+        try
+        {
+            if (clearToken) TokenInput.Clear();
+            _client?.Dispose();
+            _client = null;
+            ServerVersion.Text = "";
+            Projects.ItemsSource = null;
+            Configurations.ItemsSource = null;
+            ClearBuilds();
+            SelectionControls.IsEnabled = false;
+            StatusText.Text = clearToken
+                ? "Server changed. Enter its access token and connect."
+                : "Click Connect to authenticate.";
+        }
+        finally
+        {
+            _ready = true;
+            UpdateButtons();
         }
     }
 
@@ -175,7 +206,7 @@ public partial class MainWindow : Window
 
     private void ShowCount()
     {
-        if (_view is not null) StatusText.Text = $"{_view.Cast<object>().Count()} / {BuildGrid.ItemsSource.Cast<object>().Count()} builds shown";
+        if (_view is not null) StatusText.Text = $"{_view.Cast<object>().Count()} / {(BuildGrid.ItemsSource?.Cast<object>().Count() ?? 0)} builds shown";
     }
 
     private void Filter_Changed(object sender, TextChangedEventArgs e)

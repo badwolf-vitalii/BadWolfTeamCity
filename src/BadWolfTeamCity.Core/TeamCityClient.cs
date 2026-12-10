@@ -25,7 +25,8 @@ public sealed class TeamCityClient : IDisposable
         })
         {
             BaseAddress = Server,
-            Timeout = TimeSpan.FromSeconds(45)
+            Timeout = TimeSpan.FromSeconds(45),
+            MaxResponseContentBufferSize = 16_000_000
         };
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xml"));

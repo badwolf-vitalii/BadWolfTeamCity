@@ -28,8 +28,8 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <TextBlock Grid.Column="0" Text="TeamCity server (HTTPS)" Margin="0,0,8,4"/>
         <TextBlock Grid.Column="1" Text="Access token" Margin="0,0,8,4"/>
-        <TextBox x:Name="ServerInput" Grid.Row="1" Grid.Column="0" Margin="0,0,8,0"/>
-        <PasswordBox x:Name="TokenInput" Grid.Row="1" Grid.Column="1"/>
+        <TextBox x:Name="ServerInput" TextChanged="Server_Changed" Grid.Row="1" Grid.Column="0" Margin="0,0,8,0"/>
+        <PasswordBox x:Name="TokenInput" PasswordChanged="Token_Changed" Grid.Row="1" Grid.Column="1"/>
         <Button Grid.Row="1" Grid.Column="2" Content="Connect" Click="Connect_Click" IsDefault="True"/>
         <CheckBox x:Name="RememberToken" Grid.Row="2" Grid.Column="1" Margin="0,7,0,0"
                   Content="Remember token on this PC" Unchecked="RememberToken_Unchecked"/>

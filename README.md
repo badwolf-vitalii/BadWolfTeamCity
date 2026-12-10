@@ -18,9 +18,9 @@ A Windows desktop client for TeamCity. Connect to a TeamCity server from your ow
 5. Optionally select **Remember token on this PC**, then click **Connect**.
 6. Select a project and build configuration (or all configurations). Choose the history size and use the filter to narrow the results.
 
-F5 refreshes the build history; F3 focuses its filter. Double-click a build to open its page in your browser. **Export JSON** saves the currently displayed rows, including their build numbers and revisions when available.
+F5 refreshes the build history; F3 focuses its filter. Double-click a build to open its page in your browser. **Export JSON** saves the currently displayed rows, including their build numbers and revisions when available. The exported Version field is derived from the build number (the final segment after #, or the full number otherwise); it is not an independently verified assembly version.
 
-The client uses HTTPS and the TeamCity REST API with bearer authentication. It does not bypass TLS certificate validation or follow HTTP redirects. Settings are stored under `%LOCALAPPDATA%/BadWolfTeamCity`; optional token storage uses Windows DPAPI for the current Windows user. No token, server URL or build history is transmitted to GitHub by the application. Exported JSON can contain internal build metadata: review it before sharing.
+The client uses HTTPS and the TeamCity REST API with bearer authentication. It does not bypass TLS certificate validation or follow HTTP redirects. Settings are stored under `%LOCALAPPDATA%/BadWolfTeamCity`; optional token storage uses Windows DPAPI for the current Windows user. Changing the server address clears the entered token and disconnects the current session; a new connection requires re-entering the token. No token, server URL or build history is transmitted to GitHub by the application. Exported JSON can contain internal build metadata: review it before sharing.
 
 ## Structure
 
