@@ -1,0 +1,46 @@
+# BadWolfTeamCity
+
+A Windows desktop client for TeamCity. Connect to a TeamCity server from your own network, browse accessible projects and build configurations, inspect recent builds from all branches, open build pages, and export the displayed build history.
+
+## Requirements
+
+- Windows 10 or 11
+- .NET 8 SDK and Visual Studio 2022 with the .NET desktop development workload
+- Network access to your TeamCity server (including a VPN if required)
+- A TeamCity access token with permission to view the projects and builds you need
+
+## Getting started
+
+1. Open `src/BadWolfTeamCity.sln` in Visual Studio.
+2. Run `BadWolfTeamCity.Wpf`.
+3. Enter the HTTPS base URL of your TeamCity server (including its context path, if applicable).
+4. Create an access token in TeamCity under **My Settings & Tools → Access Tokens** and enter it in the password field.
+5. Optionally select **Remember token on this PC**, then click **Connect**.
+6. Select a project and build configuration (or all configurations). Choose the history size and use the filter to narrow the results.
+
+F5 refreshes the build history; F3 focuses its filter. Double-click a build to open its page in your browser. **Export JSON** saves the currently displayed rows, including their build numbers and revisions when available.
+
+The client uses HTTPS and the TeamCity REST API with bearer authentication. It does not bypass TLS certificate validation or follow HTTP redirects. Settings are stored under `%LOCALAPPDATA%/BadWolfTeamCity`; optional token storage uses Windows DPAPI for the current Windows user. No token, server URL or build history is transmitted to GitHub by the application. Exported JSON can contain internal build metadata: review it before sharing.
+
+## Structure
+
+```text
+src/
+  BadWolfTeamCity.sln
+  Directory.Build.props
+  BadWolfTeamCity.Core/
+  BadWolfTeamCity.Wpf/
+  tests/
+    BadWolfTeamCity.Core.Tests/
+```
+
+## Build and test
+
+```powershell
+dotnet build src/BadWolfTeamCity.sln -c Release
+dotnet test src/BadWolfTeamCity.sln -c Release
+```
+
+The automated tests use fake HTTP responses and do not require a live TeamCity server or credentials. The initial version is read-only. Build triggering, artifact and log download, release preparation, and background monitoring are future features.
+
+See the [TeamCity REST API documentation](https://www.jetbrains.com/help/teamcity/rest/teamcity-rest-api-documentation.html).
