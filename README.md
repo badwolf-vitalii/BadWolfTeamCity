@@ -26,15 +26,15 @@ Select a build and click **Artifacts...** to browse the published files. Open fo
 
 ## Release links
 
-Select a build and click **Release** (Alt+R). The dialog displays the build's configuration, normalized version, original build number, branch and ID. You can independently assign:
+Select a build and click **Release** (Alt+R). The dialog displays the build's configuration, normalized version, original build number, branch and ID. A single build can have multiple releases, each with a user-defined **Release configuration** name and its own links. Select a release in the list to edit it, use **Add** to create another, or **Delete** to remove the selected release from the draft. For each release you can independently assign:
 
 - **Jira release**: the URL of an existing Jira release.
 - **Confluence release notes**: the URL of the release notes page.
 - **Kit**: an HTTP(S) URL, absolute Windows drive path or UNC network share path (including equivalent file URLs).
 
-Use **Open** to visit a web link or open a kit folder in Explorer (a kit file is selected in Explorer, not executed). Opening a link does not save it. **Save** persists the links; **Cancel** discards edits. Empty fields are allowed. Clearing all three and saving removes the saved association. **Make kit** is visible but disabled until kit generation is implemented.
+Use **Open** to visit a web link or open a kit folder in Explorer (a kit file is selected in Explorer, not executed). Opening a link does not save it. **Save** atomically persists the entire list of releases for the selected build; **Cancel** discards all changes, including additions and deletions. The configuration name is required, but links are optional. Clearing all links keeps the named release; use **Delete** to remove it explicitly. Switching between releases preserves unsaved edits within the dialog. **Make kit** is visible but disabled until kit generation is implemented.
 
-Release metadata is stored locally in `%LOCALAPPDATA%/BadWolfTeamCity/releases.sqlite3`, using SQLite. Records are keyed by normalized TeamCity server URL and numeric build ID, so builds with identical displayed versions and builds on different servers remain independent. Links are restored when the same build is selected after a refresh or application restart. The database stores links in plain text and contains no TeamCity token. Back up or share it only in accordance with your organization's policies. No Jira or Confluence API requests, release changes, uploads or kit creation are performed.
+Release metadata is stored locally in `%LOCALAPPDATA%/BadWolfTeamCity/releases.sqlite3`, using SQLite. Each record in `build_releases` is keyed by normalized TeamCity server URL, numeric build ID and a stable release ID. Builds with identical displayed versions and builds on different servers remain independent. All releases are restored when the same build is selected after a refresh or application restart. Existing single-release records from the earlier schema are migrated transactionally and appear as a release named **Default**, which can be renamed; their links are preserved. Back up the database before downgrading to an older application version, which does not understand the new schema. The database stores links in plain text and contains no TeamCity token. Back up or share it only in accordance with your organization's policies. No Jira or Confluence API requests, release changes, uploads or kit creation are performed.
 
 ## Connection and security
 

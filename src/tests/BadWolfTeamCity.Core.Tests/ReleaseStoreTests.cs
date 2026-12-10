@@ -1,4 +1,5 @@
 using BadWolfTeamCity.Core;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace BadWolfTeamCity.Core.Tests;
@@ -10,73 +11,162 @@ public sealed class ReleaseStoreTests : IDisposable
     private string Database => Path.Combine(_directory.FullName, "releases.sqlite3");
     private ReleaseStore Store => new(Database);
 
+    private static BuildRelease Release(string configuration, ReleaseLinks? links = null) =>
+        new(Guid.NewGuid(), configuration, links ?? new ReleaseLinks());
+
     [Fact]
-    public void MissingBuildHasEmptyLinks()
+    public void MissingBuildHasNoReleases()
     {
-        Assert.Equal(new ReleaseLinks(), Store.Load(Server, 42));
+        Assert.Empty(Store.Load(Server, 42));
         Assert.True(File.Exists(Database));
     }
 
     [Fact]
-    public void LinksPersistAcrossStoreInstancesAndNormalizeServerAddress()
+    public void MultipleReleasesOfOneBuildPersistWithIndependentLinksAndStableOrder()
     {
-        var links = new ReleaseLinks("https://jira.example.test/releases/42",
-            "https://wiki.example.test/pages/viewpage.action?pageId=123",
-            @"\\files.example.test\releases\kit 42.zip");
-        Store.Save(Server, 42, links);
-        Assert.Equal(links, Store.Load("https://EXAMPLE.test:443/ci/", 42));
+        var first = Release("Configuration A", new("https://jira.example.test/releases/42",
+            "https://wiki.example.test/pages/viewpage.action?pageId=123", @"\\files.example.test\releases\kit A.zip"));
+        var second = Release("Configuration B", new("https://jira.example.test/releases/43",
+            "https://wiki.example.test/pages/viewpage.action?pageId=456", @"C:\Kits\kit B.zip"));
+        Store.Save(Server, 42, [first, second]);
+        Assert.Equal(new[] { first, second }, Store.Load("https://EXAMPLE.test:443/ci/", 42).ToArray());
     }
 
     [Fact]
-    public void DifferentBuildsAndServersHaveIndependentLinks()
+    public void DifferentBuildsAndServersHaveIndependentReleases()
     {
-        var first = new ReleaseLinks("https://example.test/release/1");
-        var second = new ReleaseLinks("https://example.test/release/2");
-        var third = new ReleaseLinks("https://example.test/release/3");
-        Store.Save(Server, 42, first);
-        Store.Save(Server, 43, second);
-        Store.Save("https://other.example.test/ci", 42, third);
-        Assert.Equal(first, Store.Load(Server, 42));
-        Assert.Equal(second, Store.Load(Server, 43));
-        Assert.Equal(third, Store.Load("https://other.example.test/ci", 42));
-        Assert.True(Store.Load("https://example.test/other", 42).IsEmpty);
+        var first = Release("A", new("https://example.test/release/1"));
+        var second = Release("B", new("https://example.test/release/2"));
+        var third = Release("C", new("https://example.test/release/3"));
+        Store.Save(Server, 42, [first]);
+        Store.Save(Server, 43, [second]);
+        Store.Save("https://other.example.test/ci", 42, [third]);
+        Assert.Equal(first, Assert.Single(Store.Load(Server, 42)));
+        Assert.Equal(second, Assert.Single(Store.Load(Server, 43)));
+        Assert.Equal(third, Assert.Single(Store.Load("https://other.example.test/ci", 42)));
+        Assert.Empty(Store.Load("https://example.test/other", 42));
     }
 
     [Fact]
-    public void UpdatingReplacesLinksAndSupportsClearingIndividualFields()
+    public void RenameAndEditPreserveIdAndOtherReleases()
     {
-        Store.Save(Server, 42, new("https://example.test/jira", "https://example.test/notes", @"C:\Kits"));
-        var updated = new ReleaseLinks("", "https://example.test/notes2", "https://example.test/kit.zip");
-        Store.Save(Server, 42, updated);
-        Assert.Equal(updated, Store.Load(Server, 42));
+        var first = Release("A", new("https://example.test/jira", "https://example.test/notes", @"C:\Kits"));
+        var second = Release("B");
+        Store.Save(Server, 42, [first, second]);
+        var updated = first with { Configuration = "A renamed", Links = new("", "https://example.test/notes2", "https://example.test/kit.zip") };
+        Store.Save(Server, 42, [updated, second], [first, second]);
+        Assert.Equal(new[] { updated, second }, Store.Load(Server, 42).ToArray());
     }
 
     [Fact]
-    public void SavingAllBlankDeletesOnlySelectedAssociation()
+    public void ReleaseWithNoLinksIsRetained()
     {
-        Store.Save(Server, 42, new("https://example.test/jira"));
-        Store.Save(Server, 43, new("https://example.test/other"));
-        Store.Save(Server, 42, new("  ", "", " "));
-        Assert.True(Store.Load(Server, 42).IsEmpty);
-        Assert.False(Store.Load(Server, 43).IsEmpty);
+        var release = Release("A", new("https://example.test/jira"));
+        Store.Save(Server, 42, [release]);
+        var cleared = release with { Links = new("  ", "", " ") };
+        Store.Save(Server, 42, [cleared]);
+        Assert.Equal(release with { Links = new ReleaseLinks() }, Assert.Single(Store.Load(Server, 42)));
     }
 
     [Fact]
-    public void InvalidUpdateDoesNotReplaceExistingLinks()
+    public void DeleteOnlyRemovesExplicitlyRemovedReleasesFromSelectedBuild()
     {
-        var old = new ReleaseLinks("https://example.test/jira");
-        Store.Save(Server, 42, old);
-        Assert.Throws<ArgumentException>(() => Store.Save(Server, 42, new("javascript:alert(1)")));
-        Assert.Equal(old, Store.Load(Server, 42));
+        var first = Release("A");
+        var second = Release("B");
+        var other = Release("Other");
+        Store.Save(Server, 42, [first, second]);
+        Store.Save(Server, 43, [other]);
+        Store.Save(Server, 42, [second]);
+        Assert.Equal(second, Assert.Single(Store.Load(Server, 42)));
+        Store.Save(Server, 42, []);
+        Assert.Empty(Store.Load(Server, 42));
+        Assert.Equal(other, Assert.Single(Store.Load(Server, 43)));
+    }
+
+    [Fact]
+    public void InvalidUpdateDoesNotReplaceAnyExistingReleases()
+    {
+        var old = Release("A", new("https://example.test/jira"));
+        var other = Release("B");
+        Store.Save(Server, 42, [old, other]);
+        Assert.Throws<ArgumentException>(() => Store.Save(Server, 42,
+            [old with { Configuration = "changed" }, other with { Links = new("javascript:alert(1)") }]));
+        Assert.Equal(new[] { old, other }, Store.Load(Server, 42).ToArray());
+    }
+
+    [Fact]
+    public void DuplicateIdsAreRejectedButConfigurationNamesAreNotKeys()
+    {
+        var first = Release("Same");
+        var second = Release("Same");
+        Store.Save(Server, 42, [first, second]);
+        Assert.Throws<ArgumentException>(() => Store.Save(Server, 42, [first, first]));
+        Assert.Equal(new[] { first, second }, Store.Load(Server, 42).ToArray());
+    }
+
+    [Fact]
+    public void ConfigurationNameIsRequired()
+    {
+        Assert.Throws<ArgumentException>(() => Store.Save(Server, 42, [Release(" ")]));
+        Assert.Throws<ArgumentException>(() => Store.Save(Server, 42, [Release("A\nB")]));
+        Assert.Throws<ArgumentException>(() => Store.Save(Server, 42, [new BuildRelease(Guid.Empty, "A", new())]));
+        Assert.Empty(Store.Load(Server, 42));
+    }
+
+    [Fact]
+    public void StaleEditorCannotOverwriteNewlySavedReleases()
+    {
+        var original = Store.Load(Server, 42);
+        var other = Release("Other editor");
+        Store.Save(Server, 42, [other], original);
+        Assert.Throws<InvalidOperationException>(() => Store.Save(Server, 42, [Release("Stale editor")], original));
+        Assert.Equal(other, Assert.Single(Store.Load(Server, 42)));
     }
 
     [Fact]
     public void ParameterizedStoragePreservesQuotesAndTrimsWhitespace()
     {
-        var links = new ReleaseLinks(" https://example.test/jira?title=it's%20ready ",
-            "https://example.test/notes?version=1.2.3&state=done", @"C:\Kits\it's ready.zip");
-        Store.Save(Server, 42, links);
-        Assert.Equal(links with { JiraRelease = links.JiraRelease.Trim() }, Store.Load(Server, 42));
+        var release = Release(" Configuration 'A' ", new(" https://example.test/jira?title=it's%20ready ",
+            "https://example.test/notes?version=1.2.3&state=done", @"C:\Kits\it's ready.zip"));
+        Store.Save(Server, 42, [release]);
+        Assert.Equal(release.Normalize(), Assert.Single(Store.Load(Server, 42)));
+    }
+
+    [Fact]
+    public void MigratesLegacySingleReleaseRowsExactlyOnce()
+    {
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Database, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE release_links (
+                    server_url TEXT NOT NULL, build_id INTEGER NOT NULL CHECK(build_id > 0),
+                    jira_release TEXT NOT NULL, confluence_release_notes TEXT NOT NULL, kit TEXT NOT NULL,
+                    updated_utc TEXT NOT NULL, PRIMARY KEY (server_url, build_id)
+                );
+                INSERT INTO release_links VALUES
+                    ('https://example.test/ci/', 42, 'https://example.test/jira',
+                     'https://example.test/notes', 'C:\Kits\A', '2026-01-01T00:00:00Z'),
+                    ('https://example.test/ci/', 43, 'https://example.test/other',
+                     '', '', '2026-01-01T00:00:00Z');
+                """;
+            command.ExecuteNonQuery();
+        }
+        var migrated = Assert.Single(Store.Load(Server, 42));
+        Assert.Equal("Default", migrated.Configuration);
+        Assert.NotEqual(Guid.Empty, migrated.Id);
+        Assert.Equal(new ReleaseLinks("https://example.test/jira", "https://example.test/notes", @"C:\Kits\A"), migrated.Links);
+        Assert.Equal(migrated, Assert.Single(Store.Load(Server, 42)));
+        var other = Assert.Single(Store.Load(Server, 43));
+        Assert.Equal("https://example.test/other", other.Links.JiraRelease);
+        var additional = Release("B");
+        Store.Save(Server, 42, [migrated, additional]);
+        Assert.Equal(new[] { migrated, additional }, Store.Load(Server, 42).ToArray());
+        Store.Save(Server, 42, []);
+        Assert.Empty(Store.Load(Server, 42));
+        Assert.Equal(other, Assert.Single(Store.Load(Server, 43)));
     }
 
     [Theory]
@@ -124,7 +214,7 @@ public sealed class ReleaseStoreTests : IDisposable
     [Fact]
     public void RejectsInvalidBuildId()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => Store.Save(Server, 0, new()));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Store.Save(Server, 0, []));
         Assert.Throws<ArgumentOutOfRangeException>(() => Store.Load(Server, -1));
     }
 

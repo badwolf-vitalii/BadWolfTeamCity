@@ -23,19 +23,42 @@ public sealed class ReleaseStore
         try
         {
             connection.Open();
+            using var transaction = connection.BeginTransaction();
             using var command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = """
-                CREATE TABLE IF NOT EXISTS release_links (
+                CREATE TABLE IF NOT EXISTS build_releases (
                     server_url TEXT NOT NULL,
                     build_id INTEGER NOT NULL CHECK(build_id > 0),
+                    release_id TEXT NOT NULL,
+                    configuration TEXT NOT NULL CHECK(length(trim(configuration)) > 0),
                     jira_release TEXT NOT NULL,
                     confluence_release_notes TEXT NOT NULL,
                     kit TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL,
                     updated_utc TEXT NOT NULL,
-                    PRIMARY KEY (server_url, build_id)
+                    PRIMARY KEY (server_url, build_id, release_id)
                 );
                 """;
             command.ExecuteNonQuery();
+
+            // The first release feature stored just one set of links per build.
+            // Copy all old rows and remove the old table in a single transaction.
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'release_links';";
+            if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) > 0)
+            {
+                command.CommandText = """
+                    INSERT INTO build_releases
+                        (server_url, build_id, release_id, configuration, jira_release,
+                         confluence_release_notes, kit, sort_order, updated_utc)
+                    SELECT server_url, build_id, lower(hex(randomblob(16))), 'Default',
+                           jira_release, confluence_release_notes, kit, 0, updated_utc
+                    FROM release_links;
+                    DROP TABLE release_links;
+                    """;
+                command.ExecuteNonQuery();
+            }
+            transaction.Commit();
             return connection;
         }
         catch
@@ -45,53 +68,91 @@ public sealed class ReleaseStore
         }
     }
 
-    private static void BindKey(SqliteCommand command, string server, long buildId)
+    private static string NormalizeKey(string server, long buildId)
     {
         if (buildId <= 0) throw new ArgumentOutOfRangeException(nameof(buildId));
-        command.Parameters.AddWithValue("$server", TeamCityClient.NormalizeServer(server).AbsoluteUri);
+        return TeamCityClient.NormalizeServer(server).AbsoluteUri;
+    }
+
+    private static void BindKey(SqliteCommand command, string normalizedServer, long buildId)
+    {
+        command.Parameters.AddWithValue("$server", normalizedServer);
         command.Parameters.AddWithValue("$id", buildId);
     }
 
-    public ReleaseLinks Load(string server, long buildId)
+    private static IReadOnlyList<BuildRelease> Read(SqliteConnection connection, SqliteTransaction? transaction,
+        string normalizedServer, long buildId)
     {
-        using var connection = Open();
         using var command = connection.CreateCommand();
-        BindKey(command, server, buildId);
+        command.Transaction = transaction;
+        BindKey(command, normalizedServer, buildId);
         command.CommandText = """
-            SELECT jira_release, confluence_release_notes, kit
-            FROM release_links WHERE server_url = $server AND build_id = $id;
+            SELECT release_id, configuration, jira_release, confluence_release_notes, kit
+            FROM build_releases WHERE server_url = $server AND build_id = $id
+            ORDER BY sort_order, release_id;
             """;
         using var reader = command.ExecuteReader();
-        return reader.Read() ? new ReleaseLinks(reader.GetString(0), reader.GetString(1), reader.GetString(2)) : new();
+        var result = new List<BuildRelease>();
+        while (reader.Read())
+            result.Add(new BuildRelease(Guid.ParseExact(reader.GetString(0), "N"), reader.GetString(1),
+                new ReleaseLinks(reader.GetString(2), reader.GetString(3), reader.GetString(4))));
+        return result;
     }
 
-    public void Save(string server, long buildId, ReleaseLinks links)
+    public IReadOnlyList<BuildRelease> Load(string server, long buildId)
     {
-        ArgumentNullException.ThrowIfNull(links);
-        var normalized = links.Normalize();
+        var normalizedServer = NormalizeKey(server, buildId);
         using var connection = Open();
-        using var command = connection.CreateCommand();
-        BindKey(command, server, buildId);
-        if (normalized.IsEmpty)
+        return Read(connection, null, normalizedServer, buildId);
+    }
+
+    /// <summary>
+    /// Atomically save the ordered releases of a single build. When supplied,
+    /// the original snapshot prevents concurrent editors from overwriting one another.
+    /// </summary>
+    public void Save(string server, long buildId, IReadOnlyList<BuildRelease> releases,
+        IReadOnlyList<BuildRelease>? original = null)
+    {
+        ArgumentNullException.ThrowIfNull(releases);
+        var normalizedServer = NormalizeKey(server, buildId);
+        var normalized = releases.Select(r => r.Normalize()).ToArray();
+        if (normalized.Select(r => r.Id).Distinct().Count() != normalized.Length)
+            throw new ArgumentException("A release ID cannot occur more than once for the same build.");
+
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        if (original is not null && !Read(connection, transaction, normalizedServer, buildId).SequenceEqual(original))
+            throw new InvalidOperationException("The saved releases have changed in another window. Reopen this dialog before editing.");
+
+        using (var delete = connection.CreateCommand())
         {
-            command.CommandText = "DELETE FROM release_links WHERE server_url = $server AND build_id = $id;";
+            delete.Transaction = transaction;
+            BindKey(delete, normalizedServer, buildId);
+            delete.CommandText = "DELETE FROM build_releases WHERE server_url = $server AND build_id = $id;";
+            delete.ExecuteNonQuery();
         }
-        else
+
+        for (var index = 0; index < normalized.Length; index++)
         {
-            command.CommandText = """
-                INSERT INTO release_links (server_url, build_id, jira_release, confluence_release_notes, kit, updated_utc)
-                VALUES ($server, $id, $jira, $notes, $kit, $updated)
-                ON CONFLICT(server_url, build_id) DO UPDATE SET
-                    jira_release = excluded.jira_release,
-                    confluence_release_notes = excluded.confluence_release_notes,
-                    kit = excluded.kit,
-                    updated_utc = excluded.updated_utc;
+            var release = normalized[index];
+            using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            BindKey(insert, normalizedServer, buildId);
+            insert.CommandText = """
+                INSERT INTO build_releases
+                    (server_url, build_id, release_id, configuration, jira_release,
+                     confluence_release_notes, kit, sort_order, updated_utc)
+                VALUES ($server, $id, $release, $configuration, $jira, $notes, $kit, $order, $updated);
                 """;
-            command.Parameters.AddWithValue("$jira", normalized.JiraRelease);
-            command.Parameters.AddWithValue("$notes", normalized.ConfluenceReleaseNotes);
-            command.Parameters.AddWithValue("$kit", normalized.Kit);
-            command.Parameters.AddWithValue("$updated", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            insert.Parameters.AddWithValue("$release", release.Id.ToString("N"));
+            insert.Parameters.AddWithValue("$configuration", release.Configuration);
+            insert.Parameters.AddWithValue("$jira", release.Links.JiraRelease);
+            insert.Parameters.AddWithValue("$notes", release.Links.ConfluenceReleaseNotes);
+            insert.Parameters.AddWithValue("$kit", release.Links.Kit);
+            insert.Parameters.AddWithValue("$order", index);
+            insert.Parameters.AddWithValue("$updated", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            insert.ExecuteNonQuery();
         }
-        command.ExecuteNonQuery();
+        transaction.Commit();
     }
 }

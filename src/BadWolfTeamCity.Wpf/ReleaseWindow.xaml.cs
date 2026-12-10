@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -11,40 +13,132 @@ public partial class ReleaseWindow : Window
     private readonly ReleaseStore _store;
     private readonly string _server;
     private readonly long _buildId;
+    private readonly IReadOnlyList<BuildRelease> _original;
+    private readonly ObservableCollection<DraftRelease> _drafts;
+    private DraftRelease? _selected;
     private bool _ready;
+    private bool _updatingEditor;
+
+    // The entire dialog is a draft. Changing selection never commits or discards edits.
+    private sealed class DraftRelease : INotifyPropertyChanged
+    {
+        private string _configuration;
+        public Guid Id { get; }
+        public string Configuration
+        {
+            get => _configuration;
+            set
+            {
+                if (_configuration == value) return;
+                _configuration = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayName)));
+            }
+        }
+        public string DisplayName => string.IsNullOrWhiteSpace(Configuration) ? "(New release)" : Configuration;
+        public string Jira { get; set; }
+        public string Notes { get; set; }
+        public string Kit { get; set; }
+
+        public DraftRelease(BuildRelease release)
+        {
+            Id = release.Id;
+            _configuration = release.Configuration;
+            Jira = release.Links.JiraRelease;
+            Notes = release.Links.ConfluenceReleaseNotes;
+            Kit = release.Links.Kit;
+        }
+
+        public BuildRelease ToRecord() => new(Id, Configuration, new ReleaseLinks(Jira, Notes, Kit));
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
 
     public ReleaseWindow(ReleaseStore store, string server, TeamCityBuild build)
     {
         _store = store;
         _server = server;
         _buildId = build.Id;
-        var links = _store.Load(server, build.Id);
+        _original = _store.Load(server, build.Id);
+        _drafts = new ObservableCollection<DraftRelease>(_original.Select(r => new DraftRelease(r)));
 
         InitializeComponent();
         BuildTitle.Text = $"{build.Configuration} — {build.Version}";
         BuildDetails.Text = $"Build number: {build.Number}\nBranch: {build.Branch}   |   ID: {build.Id}";
-        JiraInput.Text = links.JiraRelease;
-        NotesInput.Text = links.ConfluenceReleaseNotes;
-        KitInput.Text = links.Kit;
         _ready = true;
+        ReleaseList.ItemsSource = _drafts;
+        if (_drafts.Count > 0) ReleaseList.SelectedIndex = 0;
+        else ShowSelected(null);
+    }
+
+    private void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_selected is not null) ConfigurationInput.Focus();
+        else ReleaseList.Focus();
+    }
+
+    private void Release_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready) return;
+        ShowSelected(ReleaseList.SelectedItem as DraftRelease);
+    }
+
+    private void ShowSelected(DraftRelease? release)
+    {
+        _updatingEditor = true;
+        try
+        {
+            _selected = release;
+            EditorPanel.Visibility = release is null ? Visibility.Collapsed : Visibility.Visible;
+            EmptyHint.Visibility = release is null ? Visibility.Visible : Visibility.Collapsed;
+            DeleteButton.IsEnabled = release is not null;
+            ConfigurationInput.Text = release?.Configuration ?? "";
+            JiraInput.Text = release?.Jira ?? "";
+            NotesInput.Text = release?.Notes ?? "";
+            KitInput.Text = release?.Kit ?? "";
+        }
+        finally { _updatingEditor = false; }
+        ErrorText.Visibility = Visibility.Collapsed;
         UpdateOpenButtons();
     }
 
-    private void Window_Loaded(object sender, RoutedEventArgs e) => JiraInput.Focus();
+    private void Add_Click(object sender, RoutedEventArgs e)
+    {
+        var draft = new DraftRelease(new BuildRelease(Guid.NewGuid(), "", new ReleaseLinks()));
+        _drafts.Add(draft);
+        ReleaseList.SelectedItem = draft;
+        ReleaseList.ScrollIntoView(draft);
+        ConfigurationInput.Focus();
+    }
+
+    private void Delete_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is not { } selected) return;
+        if (MessageBox.Show(this, $"Remove release '{selected.DisplayName}' from this build? Changes are applied only after Save.",
+                "Delete release", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
+        var index = _drafts.IndexOf(selected);
+        _drafts.Remove(selected);
+        if (_drafts.Count > 0) ReleaseList.SelectedIndex = Math.Min(index, _drafts.Count - 1);
+        else ShowSelected(null);
+    }
 
     private void Link_Changed(object sender, TextChangedEventArgs e)
     {
-        if (!_ready) return;
+        if (!_ready || _updatingEditor || _selected is null) return;
+        _selected.Configuration = ConfigurationInput.Text;
+        _selected.Jira = JiraInput.Text;
+        _selected.Notes = NotesInput.Text;
+        _selected.Kit = KitInput.Text;
         ErrorText.Visibility = Visibility.Collapsed;
         UpdateOpenButtons();
     }
 
     private void UpdateOpenButtons()
     {
-        OpenJiraButton.IsEnabled = ReleaseLinks.TryWebUri(JiraInput.Text.Trim(), out _);
-        OpenNotesButton.IsEnabled = ReleaseLinks.TryWebUri(NotesInput.Text.Trim(), out _);
+        OpenJiraButton.IsEnabled = _selected is not null && ReleaseLinks.TryWebUri(JiraInput.Text.Trim(), out _);
+        OpenNotesButton.IsEnabled = _selected is not null && ReleaseLinks.TryWebUri(NotesInput.Text.Trim(), out _);
         var kit = KitInput.Text.Trim();
-        OpenKitButton.IsEnabled = ReleaseLinks.TryWebUri(kit, out _) || ReleaseLinks.TryKitPath(kit, out _);
+        OpenKitButton.IsEnabled = _selected is not null &&
+            (ReleaseLinks.TryWebUri(kit, out _) || ReleaseLinks.TryKitPath(kit, out _));
     }
 
     private void ShowError(string message)
@@ -55,12 +149,25 @@ public partial class ReleaseWindow : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
+        var records = new List<BuildRelease>(_drafts.Count);
+        foreach (var draft in _drafts)
+        {
+            try { records.Add(draft.ToRecord().Normalize()); }
+            catch (ArgumentException ex)
+            {
+                ReleaseList.SelectedItem = draft;
+                ReleaseList.ScrollIntoView(draft);
+                ShowError($"{draft.DisplayName}: {ex.Message}");
+                return;
+            }
+        }
+
         try
         {
-            _store.Save(_server, _buildId, new ReleaseLinks(JiraInput.Text, NotesInput.Text, KitInput.Text));
+            _store.Save(_server, _buildId, records, _original);
             DialogResult = true;
         }
-        catch (Exception ex) { ShowError("Could not save release links: " + ex.Message); }
+        catch (Exception ex) { ShowError("Could not save releases: " + ex.Message); }
     }
 
     private void OpenJira_Click(object sender, RoutedEventArgs e) => OpenLink(JiraInput.Text);
