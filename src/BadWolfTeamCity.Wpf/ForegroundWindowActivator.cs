@@ -16,10 +16,49 @@ internal static class ForegroundWindowActivator
     private const uint SwpNoOwnerZOrder = 0x0200;
     private const uint RaiseFlags = SwpNoSize | SwpNoMove | SwpNoActivate | SwpNoOwnerZOrder;
 
+    private const int SwShowNormal = 1;
+    private const int SwShowMaximized = 3;
+    private const int SwRestore = 9;
+
+    internal static bool IsMinimized(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        return window.WindowState == WindowState.Minimized ||
+               (handle != IntPtr.Zero && IsIconic(handle));
+    }
+
+    /// <summary>Restore both WPF's state and the actual HWND, after the window is shown.</summary>
+    internal static bool EnsureRestored(Window window, WindowState state)
+    {
+        if (state is not (WindowState.Normal or WindowState.Maximized))
+            throw new ArgumentOutOfRangeException(nameof(state));
+
+        if (!window.IsVisible) return false;
+        window.SetCurrentValue(Window.WindowStateProperty, state);
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == IntPtr.Zero) return false;
+
+        // A managed WindowState assignment alone does not prove that the
+        // native window has left the minimized state.
+        if (IsIconic(handle))
+            ShowWindow(handle, state == WindowState.Maximized ? SwShowMaximized : SwRestore);
+
+        // SW_RESTORE may restore a previously maximized window. Honor the
+        // state remembered before hiding even if native placement disagrees.
+        if (state == WindowState.Maximized && !IsZoomed(handle))
+            ShowWindow(handle, SwShowMaximized);
+        else if (state == WindowState.Normal && (IsZoomed(handle) || IsIconic(handle)))
+            ShowWindow(handle, SwShowNormal);
+
+        return IsWindowVisible(handle) && !IsIconic(handle) &&
+            IsZoomed(handle) == (state == WindowState.Maximized) &&
+            window.WindowState == state;
+    }
+
     internal static bool TryActivate(Window window)
     {
         var handle = new WindowInteropHelper(window).Handle;
-        if (handle == IntPtr.Zero || !window.IsVisible) return false;
+        if (handle == IntPtr.Zero || !window.IsVisible || IsIconic(handle)) return false;
 
         // Native z-order and activation are distinct. Verify the actual
         // foreground HWND rather than treating a WPF Activate call as success.
@@ -47,6 +86,22 @@ internal static class ForegroundWindowActivator
         SetForegroundWindow(handle);
         return GetForegroundWindow() == handle;
     }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsZoomed(IntPtr hWnd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern IntPtr GetForegroundWindow();

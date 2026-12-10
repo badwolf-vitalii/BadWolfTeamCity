@@ -45,12 +45,13 @@ public partial class MainWindow : Window
         internal BuildMonitorTracker Tracker { get; } = new();
         internal CancellationTokenSource Cancellation { get; } = new();
     }
-    private WindowState _restoreState = WindowState.Normal;
+    private readonly TrayWindowRestorer _trayWindow;
     private static readonly BuildConfiguration AllConfigurations = new("", "All configurations");
 
     public MainWindow()
     {
         InitializeComponent();
+        _trayWindow = new TrayWindowRestorer(this);
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         Header.Text = "BadWolfTeamCity  " + version?.ToString(3);
         Title = Header.Text;
@@ -165,53 +166,22 @@ public partial class MainWindow : Window
     private void Window_StateChanged(object? sender, EventArgs e)
     {
         if (!_ready || _closed) return;
-        if (WindowState != WindowState.Minimized)
-        {
-            _restoreState = WindowState;
-            return;
-        }
-        if (IsOffline || _tray is null) return;
         try
         {
-            // Make the restore entry available before removing the taskbar window.
-            _tray.ShowIcon();
-            ShowInTaskbar = false;
-            Hide();
+            _trayWindow.HandleStateChanged(!IsOffline && _tray is not null, () => _tray?.ShowIcon());
         }
-        catch (Exception ex)
-        {
-            ShowInTaskbar = true;
-            if (!IsVisible) Show();
-            StatusText.Text = "Could not minimize to tray: " + ex.Message;
-        }
+        catch (Exception ex) { StatusText.Text = "Could not minimize to tray: " + ex.Message; }
     }
 
-    private void RestoreFromTray()
+    private async void RestoreFromTray()
     {
         if (_closed) return;
-
-        var restoreState = _restoreState;
-        ShowActivated = true;
-        ShowInTaskbar = true;
-        if (WindowState == WindowState.Minimized)
-            WindowState = restoreState;
-        if (!IsVisible) Show();
-
-        // Allow WPF to finish showing/restoring the HWND and processing
-        // taskbar visibility changes before raising the final active window.
-        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+        try { await _trayWindow.RestoreAsync(); }
+        catch (Exception ex)
         {
-            if (_closed || !IsVisible || WindowState == WindowState.Minimized) return;
-
-            // Activate the deepest visible owned dialog, not its disabled owner.
-            Window target = this;
-            while (target.OwnedWindows.OfType<Window>()
-                .FirstOrDefault(w => w.IsVisible && w.WindowState != WindowState.Minimized) is { } dialog)
-                target = dialog;
-
-            if (!ForegroundWindowActivator.TryActivate(target))
-                Debug.WriteLine("Tray restore: Windows did not grant foreground activation; the window was raised without stealing keyboard input.");
-        }));
+            if (!_closed) StatusText.Text = "Could not restore from tray: " + ex.Message;
+            Debug.WriteLine("Tray restore: " + ex);
+        }
     }
 
     private async Task RunAsync(string message, Func<CancellationToken, Task> action)
