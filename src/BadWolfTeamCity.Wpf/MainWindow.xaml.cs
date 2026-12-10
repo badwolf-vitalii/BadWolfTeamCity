@@ -44,10 +44,18 @@ public partial class MainWindow : Window
             _settings = SettingsStore.Load();
             ApplyTheme();
             ServerInput.Text = _settings.Server;
-            if (_settings.EncryptedToken is { Length: > 0 } encrypted)
+            try
             {
-                TokenInput.Password = SettingsStore.Decrypt(encrypted);
-                RememberToken.IsChecked = true;
+                var token = SettingsStore.LoadToken(_settings.Server);
+                if (!string.IsNullOrEmpty(token))
+                {
+                    TokenInput.Password = token;
+                    RememberToken.IsChecked = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = "Could not load the saved token. Enter your own access token. " + ex.Message;
             }
         }
         catch (Exception ex) { StatusText.Text = "Could not load local settings: " + ex.Message; }
@@ -497,7 +505,6 @@ public partial class MainWindow : Window
             var settings = new ClientSettings
             {
                 Server = _client.Server.AbsoluteUri,
-                EncryptedToken = RememberToken.IsChecked == true ? SettingsStore.Encrypt(TokenInput.Password.Trim()) : null,
                 ProjectId = (Projects.SelectedItem as TeamCityProject)?.Id,
                 ConfigurationId = (Configurations.SelectedItem as BuildConfiguration)?.Id,
                 HistorySize = HistorySize.SelectedItem is int count ? count : 100,
@@ -507,8 +514,12 @@ public partial class MainWindow : Window
             };
             SettingsStore.Save(settings);
             _settings = settings;
+            if (RememberToken.IsChecked == true)
+                SettingsStore.RememberToken(settings.Server, TokenInput.Password.Trim());
+            else
+                SettingsStore.ForgetToken();
         }
-        catch (Exception ex) { _settingsWarning = "Could not save local settings: " + ex.Message; }
+        catch (Exception ex) { _settingsWarning = "Could not save settings or token: " + ex.Message; }
     }
 
     private void RememberToken_Unchecked(object sender, RoutedEventArgs e)
@@ -516,8 +527,7 @@ public partial class MainWindow : Window
         if (!_ready) return;
         try
         {
-            _settings = _settings with { EncryptedToken = null };
-            SettingsStore.Save(_settings);
+            SettingsStore.ForgetToken();
         }
         catch (Exception ex) { StatusText.Text = "Could not remove the stored token: " + ex.Message; }
     }

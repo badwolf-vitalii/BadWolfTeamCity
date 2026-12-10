@@ -13,3 +13,9 @@
 
 # Local release metadata (never commit real release links)
 releases.sqlite3*
+
+# Portable user settings and private credentials (never publish real configuration)
+settings.json
+settings.json.*.tmp
+teamcity-credential.json
+teamcity-credential.json.*.tmp
