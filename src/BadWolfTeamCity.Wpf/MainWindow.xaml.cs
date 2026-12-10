@@ -572,20 +572,41 @@ public partial class MainWindow : Window
         if (BuildGrid.SelectedItem is TeamCityBuild build) await OpenReleaseAsync(build);
     }
 
-    private Task OpenReleaseAsync(TeamCityBuild build)
+    private async Task OpenReleaseAsync(TeamCityBuild build)
     {
-        if (_busy || ActiveServer is not { } server || build.Id <= 0) return Task.CompletedTask;
-        return RunAsync("Loading release details...", async ct =>
+        if (_busy || _closed || ActiveServer is not { } server || build.Id <= 0) return;
+
+        ReleaseStore? store = null;
+        IReadOnlyList<BuildRelease>? original = null;
+        await RunAsync("Loading release details...", async ct =>
         {
-            var store = CreateReleaseStore();
-            var original = await Task.Run(() => store.Load(server, build.Id), ct);
+            var candidate = CreateReleaseStore();
+            var releases = await Task.Run(() => candidate.Load(server, build.Id), ct);
             ct.ThrowIfCancellationRequested();
+            store = candidate;
+            original = releases;
+        });
+
+        // RunAsync has restored the controls and hidden the busy indicator.
+        // Do not open the editor if loading failed or the window was closed.
+        if (_closed || _busy || store is null || original is null ||
+            !string.Equals(ActiveServer, server, StringComparison.Ordinal)) return;
+
+        try
+        {
+            ShowCount();
             // A shared database may have changed since the build list was loaded.
+            // Saving has its own progress indicator inside the release dialog.
             var dialog = new ReleaseWindow(store, server, build, original) { Owner = this };
             var saved = dialog.ShowDialog() == true;
+            if (_closed) return;
             UpdateReleaseCount(build.Id, saved ? dialog.SavedReleaseCount : original.Count);
             ShowCount();
-        });
+        }
+        catch (Exception ex)
+        {
+            if (!_closed) StatusText.Text = "Could not open release details: " + ex.Message;
+        }
     }
 
     private void UpdateReleaseCount(long buildId, int count)
