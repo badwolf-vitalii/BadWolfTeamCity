@@ -18,6 +18,7 @@ public partial class ReleaseWindow : Window
     private DraftRelease? _selected;
     private bool _ready;
     private bool _updatingEditor;
+    private bool _saving;
     public int SavedReleaseCount { get; private set; }
 
     // The entire dialog is a draft. Changing selection never commits or discards edits.
@@ -53,12 +54,13 @@ public partial class ReleaseWindow : Window
         public event PropertyChangedEventHandler? PropertyChanged;
     }
 
-    public ReleaseWindow(ReleaseStore store, string server, TeamCityBuild build)
+    public ReleaseWindow(ReleaseStore store, string server, TeamCityBuild build,
+        IReadOnlyList<BuildRelease> original)
     {
         _store = store;
         _server = server;
         _buildId = build.Id;
-        _original = _store.Load(server, build.Id);
+        _original = original;
         _drafts = new ObservableCollection<DraftRelease>(_original.Select(r => new DraftRelease(r)));
 
         InitializeComponent();
@@ -148,8 +150,9 @@ public partial class ReleaseWindow : Window
         ErrorText.Visibility = Visibility.Visible;
     }
 
-    private void Save_Click(object sender, RoutedEventArgs e)
+    private async void Save_Click(object sender, RoutedEventArgs e)
     {
+        if (_saving) return;
         var records = new List<BuildRelease>(_drafts.Count);
         foreach (var draft in _drafts)
         {
@@ -163,13 +166,33 @@ public partial class ReleaseWindow : Window
             }
         }
 
+        _saving = true;
+        ReleaseEditor.IsEnabled = false;
+        ReleaseActions.IsEnabled = false;
+        ErrorText.Visibility = Visibility.Collapsed;
+        SaveProgress.Visibility = Visibility.Visible;
+        var saved = false;
         try
         {
-            _store.Save(_server, _buildId, records, _original);
+            await Task.Run(() => _store.Save(_server, _buildId, records, _original));
             SavedReleaseCount = records.Count;
-            DialogResult = true;
+            saved = true;
         }
         catch (Exception ex) { ShowError("Could not save releases: " + ex.Message); }
+        finally
+        {
+            _saving = false;
+            ReleaseEditor.IsEnabled = true;
+            ReleaseActions.IsEnabled = true;
+            SaveProgress.Visibility = Visibility.Collapsed;
+        }
+        if (saved) DialogResult = true;
+    }
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        // Do not close the editor while a database transaction is in progress.
+        if (_saving) e.Cancel = true;
     }
 
     private void OpenJira_Click(object sender, RoutedEventArgs e) => OpenLink(JiraInput.Text);

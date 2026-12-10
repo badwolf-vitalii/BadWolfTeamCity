@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using BadWolfTeamCity.Core;
 
 namespace BadWolfTeamCity.Wpf;
 
@@ -13,13 +14,20 @@ internal sealed record ClientSettings
     public string? ConfigurationId { get; init; }
     public int HistorySize { get; init; } = 100;
     public bool DarkTheme { get; init; }
+    public string? ReleaseDatabasePath { get; init; }
 }
 
 internal static class SettingsStore
 {
-    private static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "BadWolfTeamCity", "settings.json");
+    private static string SettingsDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BadWolfTeamCity");
+
+    private static string FilePath => Path.Combine(SettingsDirectory, "settings.json");
+
+    public static string DefaultReleaseDatabasePath => Path.Combine(SettingsDirectory, "releases.sqlite3");
+
+    public static ReleaseStore CreateReleaseStore(string? configuredPath) =>
+        ReleaseStore.ForLocation(DefaultReleaseDatabasePath, configuredPath);
 
     public static ClientSettings Load() => File.Exists(FilePath)
         ? JsonSerializer.Deserialize<ClientSettings>(File.ReadAllText(FilePath)) ?? new()

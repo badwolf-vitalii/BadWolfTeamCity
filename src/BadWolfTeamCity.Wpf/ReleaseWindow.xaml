@@ -4,7 +4,7 @@
         Style="{StaticResource AppWindowStyle}"
         Title="Release" Width="890" Height="525" MinWidth="690" MinHeight="460"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        ResizeMode="CanResize" Loaded="Window_Loaded">
+        ResizeMode="CanResize" Loaded="Window_Loaded" Closing="Window_Closing">
   <Grid Margin="14">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
@@ -18,7 +18,7 @@
         <TextBlock x:Name="BuildDetails" Style="{StaticResource HintStyle}" Margin="0,4,0,0"/>
       </StackPanel>
     </Border>
-    <Grid Grid.Row="1">
+    <Grid Grid.Row="1" x:Name="ReleaseEditor">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="190" MinWidth="145"/>
         <ColumnDefinition Width="12"/>
@@ -77,9 +77,15 @@
         </Grid>
       </Border>
     </Grid>
-    <TextBlock Grid.Row="2" x:Name="ErrorText" Foreground="{DynamicResource DangerBrush}"
-               TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
-    <DockPanel Grid.Row="3" Margin="0,12,0,0">
+    <StackPanel Grid.Row="2">
+      <TextBlock x:Name="ErrorText" Foreground="{DynamicResource DangerBrush}"
+                 TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+      <StackPanel x:Name="SaveProgress" Visibility="Collapsed" Margin="0,8,0,0">
+        <TextBlock Text="Saving releases..." Style="{StaticResource HintStyle}" Margin="0,0,0,4"/>
+        <ProgressBar Height="5" IsIndeterminate="True"/>
+      </StackPanel>
+    </StackPanel>
+    <DockPanel Grid.Row="3" x:Name="ReleaseActions" Margin="0,12,0,0">
       <Button DockPanel.Dock="Left" Content="Make kit" IsEnabled="False" Margin="0"
               ToolTipService.ShowOnDisabled="True" ToolTip="Kit generation will be implemented in a future version."/>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">

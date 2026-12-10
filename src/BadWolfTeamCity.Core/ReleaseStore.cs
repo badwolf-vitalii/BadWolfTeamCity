@@ -3,27 +3,98 @@ using Microsoft.Data.Sqlite;
 
 namespace BadWolfTeamCity.Core;
 
-/// <summary>Local release associations, independent of TeamCity credentials.</summary>
+/// <summary>File-backed release associations, independent of TeamCity credentials.</summary>
 public sealed class ReleaseStore
 {
     private readonly string _databasePath;
+    private readonly bool _createIfMissing;
 
-    public ReleaseStore(string databasePath) => _databasePath = Path.GetFullPath(databasePath);
+    public string DatabasePath => _databasePath;
+
+    public ReleaseStore(string databasePath, bool createIfMissing = true)
+    {
+        _databasePath = Path.GetFullPath(databasePath);
+        _createIfMissing = createIfMissing;
+    }
+
+    /// <summary>A custom database must already exist; only the default may be created automatically.</summary>
+    public static ReleaseStore ForLocation(string defaultPath, string? configuredPath)
+    {
+        if (configuredPath is null) return new ReleaseStore(defaultPath);
+        var path = configuredPath.Trim();
+        if (!Path.IsPathFullyQualified(path) || string.IsNullOrEmpty(Path.GetFileName(path)))
+            throw new ArgumentException("Enter an absolute path to the release database file.");
+        return new ReleaseStore(path, createIfMissing: false);
+    }
+
+    public void Initialize()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT server_url, build_id, release_id, configuration, jira_release,
+                   confluence_release_notes, kit, sort_order, updated_utc
+            FROM build_releases LIMIT 0;
+            """;
+        using var reader = command.ExecuteReader();
+    }
+
+    private static (bool Current, bool Legacy) GetSchema(SqliteConnection connection, SqliteTransaction? transaction = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('build_releases', 'release_links');";
+        using var reader = command.ExecuteReader();
+        var current = false;
+        var legacy = false;
+        while (reader.Read())
+        {
+            current |= reader.GetString(0) == "build_releases";
+            legacy |= reader.GetString(0) == "release_links";
+        }
+        return (current, legacy);
+    }
 
     private SqliteConnection Open()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
+        if (_createIfMissing) Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = _databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
+            Mode = _createIfMissing ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadWrite,
             Pooling = false,
             DefaultTimeout = 5
         }.ToString());
         try
         {
             connection.Open();
+            using (var pragma = connection.CreateCommand())
+            {
+                // WAL requires shared memory on one host. Never use it for this
+                // database, which may be opened by clients on different computers.
+                pragma.CommandText = "PRAGMA journal_mode;";
+                if (!string.Equals(pragma.ExecuteScalar() as string, "delete", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The release database must use DELETE journal mode. Convert it offline before sharing.");
+                pragma.CommandText = "PRAGMA synchronous=FULL;";
+                pragma.ExecuteNonQuery();
+            }
+
+            var schema = GetSchema(connection);
+            if (schema.Current && !schema.Legacy) return connection;
+            if (!_createIfMissing && !schema.Current && !schema.Legacy)
+                throw new InvalidDataException("This file is not a BadWolfTeamCity release database.");
+
+            // Normal reads do not acquire a write transaction. Schema creation or
+            // migration is serialized, with a second check under the write lock.
             using var transaction = connection.BeginTransaction();
+            schema = GetSchema(connection, transaction);
+            if (schema.Current && !schema.Legacy)
+            {
+                transaction.Commit();
+                return connection;
+            }
+            if (!_createIfMissing && !schema.Current && !schema.Legacy)
+                throw new InvalidDataException("This file is not a BadWolfTeamCity release database.");
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
@@ -44,8 +115,7 @@ public sealed class ReleaseStore
 
             // The first release feature stored just one set of links per build.
             // Copy all old rows and remove the old table in a single transaction.
-            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'release_links';";
-            if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) > 0)
+            if (schema.Legacy)
             {
                 command.CommandText = """
                     INSERT INTO build_releases
@@ -142,7 +212,7 @@ public sealed class ReleaseStore
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
         if (original is not null && !Read(connection, transaction, normalizedServer, buildId).SequenceEqual(original))
-            throw new InvalidOperationException("The saved releases have changed in another window. Reopen this dialog before editing.");
+            throw new InvalidOperationException("The saved releases have changed in another window or on another computer. Reopen this dialog before editing.");
 
         using (var delete = connection.CreateCommand())
         {

@@ -26,9 +26,7 @@ public partial class MainWindow : Window
     private ObservableCollection<TeamCityBuild>? _buildRows;
     private bool _releaseCountsAvailable;
     private string? _releaseWarning;
-    private readonly ReleaseStore _releaseStore = new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "BadWolfTeamCity", "releases.sqlite3"));
+    private ReleaseStore CreateReleaseStore() => SettingsStore.CreateReleaseStore(_settings.ReleaseDatabasePath);
     private TrayController? _tray;
     private WindowState _restoreState = WindowState.Normal;
     private static readonly BuildConfiguration AllConfigurations = new("", "All configurations");
@@ -245,19 +243,7 @@ public partial class MainWindow : Window
             HistorySize.SelectedItem is int size ? size : 100, ct);
         ct.ThrowIfCancellationRequested();
 
-        IReadOnlyDictionary<long, int>? counts = null;
-        try
-        {
-            counts = await Task.Run(() => _releaseStore.GetReleaseCounts(server), ct);
-            ct.ThrowIfCancellationRequested();
-            _releaseCountsAvailable = true;
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            // A local database error must not prevent browsing TeamCity builds.
-            _releaseWarning = "Release metadata unavailable: " + ex.Message;
-        }
+        var counts = await ReadReleaseCountsAsync(server, ct);
 
         _buildRows = new ObservableCollection<TeamCityBuild>(rows.Select(build =>
             build with { ReleaseCount = counts is null ? null : counts.GetValueOrDefault(build.Id) }));
@@ -265,6 +251,75 @@ public partial class MainWindow : Window
         _view = CollectionViewSource.GetDefaultView(_buildRows);
         _view.Filter = MatchesFilter;
         ShowCount();
+    }
+
+    private async Task<IReadOnlyDictionary<long, int>?> ReadReleaseCountsAsync(string server, CancellationToken ct)
+    {
+        _releaseCountsAvailable = false;
+        _releaseWarning = null;
+        try
+        {
+            var store = CreateReleaseStore();
+            var counts = await Task.Run(() => store.GetReleaseCounts(server), ct);
+            ct.ThrowIfCancellationRequested();
+            _releaseCountsAvailable = true;
+            return counts;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            // No fallback to a local database: that could split the shared release history.
+            _releaseWarning = "Release database unavailable: " + ex.Message;
+            return null;
+        }
+    }
+
+    private async void Database_Click(object sender, RoutedEventArgs e) => await ConfigureDatabaseAsync();
+
+    private async Task ConfigureDatabaseAsync()
+    {
+        if (!_ready || _busy || _closed) return;
+        var dialog = new DatabaseSettingsWindow(_settings.ReleaseDatabasePath) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            var updated = _settings with { ReleaseDatabasePath = dialog.ConfiguredPath };
+            SettingsStore.Save(updated);
+            _settings = updated;
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Could not save database settings: " + ex.Message;
+            return;
+        }
+
+        if (_client is null || _buildRows is null || _view is null)
+        {
+            StatusText.Text = "Release database settings saved.";
+            return;
+        }
+
+        await RunAsync("Loading release metadata...", async ct =>
+        {
+            var selectedId = (BuildGrid.SelectedItem as TeamCityBuild)?.Id;
+            var counts = await ReadReleaseCountsAsync(_client.Server.AbsoluteUri, ct);
+            ct.ThrowIfCancellationRequested();
+            // Keep the existing TeamCity rows and sort order; only metadata changes.
+            for (var index = 0; index < _buildRows.Count; index++)
+            {
+                var build = _buildRows[index];
+                var count = counts is null ? (int?)null : counts.GetValueOrDefault(build.Id);
+                if (build.ReleaseCount != count)
+                    _buildRows[index] = build with { ReleaseCount = count };
+            }
+            _view.Refresh();
+            if (selectedId.HasValue)
+            {
+                var selected = _buildRows.FirstOrDefault(b => b.Id == selectedId.Value);
+                if (selected is not null && _view.Contains(selected)) BuildGrid.SelectedItem = selected;
+            }
+            ShowCount();
+        });
     }
 
     private async void Project_Changed(object sender, SelectionChangedEventArgs e) =>
@@ -327,6 +382,7 @@ public partial class MainWindow : Window
     private void UpdateButtons()
     {
         if (!_ready) return;
+        DatabaseButton.IsEnabled = !_busy;
         OpenButton.IsEnabled = !_busy && _client is not null && BuildGrid.SelectedItem is TeamCityBuild;
         ArtifactsButton.IsEnabled = !_busy && _client is not null &&
             BuildGrid.SelectedItem is TeamCityBuild { State: "finished" or "running" };
@@ -338,7 +394,7 @@ public partial class MainWindow : Window
 
     private void Build_Changed(object sender, SelectionChangedEventArgs e) => UpdateButtons();
     private void Open_Click(object sender, RoutedEventArgs e) => OpenBuild();
-    private void Build_DoubleClick(object sender, MouseButtonEventArgs e)
+    private async void Build_DoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left ||
             e.OriginalSource is not DependencyObject source ||
@@ -346,7 +402,7 @@ public partial class MainWindow : Window
             return;
 
         e.Handled = true;
-        OpenRelease(build);
+        await OpenReleaseAsync(build);
     }
 
     private void OpenBuild()
@@ -363,24 +419,26 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
-    private void Release_Click(object sender, RoutedEventArgs e)
+    private async void Release_Click(object sender, RoutedEventArgs e)
     {
-        if (BuildGrid.SelectedItem is TeamCityBuild build) OpenRelease(build);
+        if (BuildGrid.SelectedItem is TeamCityBuild build) await OpenReleaseAsync(build);
     }
 
-    private void OpenRelease(TeamCityBuild build)
+    private Task OpenReleaseAsync(TeamCityBuild build)
     {
-        if (_busy || _client is null || build.Id <= 0) return;
-        try
+        if (_busy || _client is null || build.Id <= 0) return Task.CompletedTask;
+        var server = _client.Server.AbsoluteUri;
+        return RunAsync("Loading release details...", async ct =>
         {
-            var dialog = new ReleaseWindow(_releaseStore, _client.Server.AbsoluteUri, build) { Owner = this };
-            if (dialog.ShowDialog() == true)
-            {
-                UpdateReleaseCount(build.Id, dialog.SavedReleaseCount);
-                ShowCount();
-            }
-        }
-        catch (Exception ex) { StatusText.Text = "Could not open release details: " + ex.Message; }
+            var store = CreateReleaseStore();
+            var original = await Task.Run(() => store.Load(server, build.Id), ct);
+            ct.ThrowIfCancellationRequested();
+            // A shared database may have changed since the build list was loaded.
+            var dialog = new ReleaseWindow(store, server, build, original) { Owner = this };
+            var saved = dialog.ShowDialog() == true;
+            UpdateReleaseCount(build.Id, saved ? dialog.SavedReleaseCount : original.Count);
+            ShowCount();
+        });
     }
 
     private void UpdateReleaseCount(long buildId, int count)
@@ -426,7 +484,8 @@ public partial class MainWindow : Window
                 ProjectId = (Projects.SelectedItem as TeamCityProject)?.Id,
                 ConfigurationId = (Configurations.SelectedItem as BuildConfiguration)?.Id,
                 HistorySize = HistorySize.SelectedItem is int count ? count : 100,
-                DarkTheme = _settings.DarkTheme
+                DarkTheme = _settings.DarkTheme,
+                ReleaseDatabasePath = _settings.ReleaseDatabasePath
             };
             SettingsStore.Save(settings);
             _settings = settings;
@@ -447,7 +506,12 @@ public partial class MainWindow : Window
 
     private async void Window_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.F3) { FilterInput.Focus(); FilterInput.SelectAll(); e.Handled = true; }
+        if (e.Key == Key.F10)
+        {
+            e.Handled = true;
+            await ConfigureDatabaseAsync();
+        }
+        else if (e.Key == Key.F3) { FilterInput.Focus(); FilterInput.SelectAll(); e.Handled = true; }
         else if (e.Key == Key.F5)
         {
             e.Handled = true;

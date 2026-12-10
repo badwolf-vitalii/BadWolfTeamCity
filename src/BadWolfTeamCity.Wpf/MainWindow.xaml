@@ -21,6 +21,8 @@
                      Foreground="{DynamicResource HeaderMutedBrush}"/>
           <Button x:Name="ConnectionToggle" Style="{StaticResource HeaderButtonStyle}" Content="Hide connection"
                   Click="ConnectionToggle_Click" ToolTip="Show or hide the TeamCity connection settings"/>
+          <Button x:Name="DatabaseButton" Style="{StaticResource HeaderButtonStyle}" Content="Database..."
+                  Click="Database_Click" ToolTip="Release database settings (F10)"/>
           <Button x:Name="ThemeToggle" Style="{StaticResource ThemeToggleButtonStyle}" Content="☾ Dark"
                   Click="ThemeToggle_Click" ToolTip="Switch light/dark appearance"
                   AutomationProperties.Name="Switch light/dark appearance"/>
@@ -68,7 +70,7 @@
       <CheckBox x:Name="OnlyReleasedBuilds" DockPanel.Dock="Right" Content="Only builds with releases"
                 Margin="10,0,8,0" VerticalAlignment="Center" IsEnabled="False"
                 Checked="ReleaseFilter_Changed" Unchecked="ReleaseFilter_Changed"
-                ToolTip="Show only builds with locally saved releases in the loaded build history"/>
+                ToolTip="Show only builds with saved releases in the loaded build history"/>
       <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Text="Filter (F3)" Margin="0,0,8,0"/>
       <TextBox x:Name="FilterInput" TextChanged="Filter_Changed"/>
     </DockPanel>

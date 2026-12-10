@@ -15,6 +15,102 @@ public sealed class ReleaseStoreTests : IDisposable
         new(Guid.NewGuid(), configuration, links ?? new ReleaseLinks());
 
     [Fact]
+    public void DefaultDatabaseIsCreatedButConfiguredLocationMustExist()
+    {
+        var missing = Path.Combine(_directory.FullName, "missing", "shared.sqlite3");
+        Assert.Throws<SqliteException>(() => ReleaseStore.ForLocation(Database, missing).Initialize());
+        Assert.False(File.Exists(missing));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(missing)!));
+        Assert.False(File.Exists(Database));
+
+        ReleaseStore.ForLocation(Database, null).Initialize();
+        Assert.True(File.Exists(Database));
+    }
+
+    [Fact]
+    public void ConfiguredDatabaseCanBeSharedAndNeverFallsBackToDefault()
+    {
+        var shared = Path.Combine(_directory.FullName, "shared.sqlite3");
+        var first = Release("Shared");
+        new ReleaseStore(shared).Save(Server, 42, [first]);
+
+        var colleague = ReleaseStore.ForLocation(Database, shared);
+        colleague.Initialize();
+        Assert.Equal(first, Assert.Single(colleague.Load(Server, 42)));
+        var second = Release("From colleague");
+        colleague.Save(Server, 42, [first, second]);
+        Assert.Equal(new[] { first, second }, new ReleaseStore(shared).Load(Server, 42).ToArray());
+        Assert.False(File.Exists(Database));
+
+        File.Delete(shared);
+        Assert.Throws<SqliteException>(() => colleague.GetReleaseCounts(Server));
+        Assert.False(File.Exists(shared));
+        Assert.False(File.Exists(Database));
+    }
+
+    [Fact]
+    public void ConfiguredDatabaseDoesNotModifyUnrelatedSqliteFile()
+    {
+        var other = Path.Combine(_directory.FullName, "other.sqlite3");
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = other, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TABLE unrelated (id INTEGER);";
+            command.ExecuteNonQuery();
+        }
+
+        Assert.Throws<InvalidDataException>(() => ReleaseStore.ForLocation(Database, other).Initialize());
+        using var check = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = other, Pooling = false }.ToString());
+        check.Open();
+        using var query = check.CreateCommand();
+        query.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table';";
+        Assert.Equal("unrelated", query.ExecuteScalar());
+        query.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name = 'build_releases';";
+        Assert.Equal(0L, query.ExecuteScalar());
+    }
+
+    [Fact]
+    public void ConfiguredDatabaseRejectsWalMode()
+    {
+        Store.Initialize();
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Database, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA journal_mode=WAL;";
+            Assert.Equal("wal", command.ExecuteScalar());
+        }
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ReleaseStore.ForLocation(Database, Database).Initialize());
+        Assert.Contains("DELETE journal mode", error.Message);
+    }
+
+    [Fact]
+    public void RelativeOrBlankConfiguredPathIsRejected()
+    {
+        Assert.Throws<ArgumentException>(() => ReleaseStore.ForLocation(Database, "shared.sqlite3"));
+        Assert.Throws<ArgumentException>(() => ReleaseStore.ForLocation(Database, " "));
+    }
+
+    [Fact]
+    public async Task SeparateConnectionsCanSaveDifferentBuildsWithoutLosingData()
+    {
+        Store.Initialize();
+        var first = Release("A");
+        var second = Release("B");
+        await Task.WhenAll(
+            Task.Run(() => ReleaseStore.ForLocation(Database, Database).Save(Server, 42, [first], [])),
+            Task.Run(() => ReleaseStore.ForLocation(Database, Database).Save(Server, 43, [second], [])));
+        Assert.Equal(first, Assert.Single(Store.Load(Server, 42)));
+        Assert.Equal(second, Assert.Single(Store.Load(Server, 43)));
+    }
+
+    [Fact]
     public void ReleaseCountsAreGroupedByBuildAndScopedToServer()
     {
         Store.Save(Server, 42, [Release("A"), Release("B")]);
