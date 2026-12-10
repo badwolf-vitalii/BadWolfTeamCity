@@ -97,6 +97,7 @@ public partial class MainWindow : Window
     private void ApplyAccessMode()
     {
         ConnectionToggle.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
+        TeamCityBrandLink.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
         OpenButton.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
         ArtifactsButton.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
         if (IsOffline)
@@ -146,6 +147,16 @@ public partial class MainWindow : Window
     {
         ConnectionPanel.Visibility = expanded && !IsOffline ? Visibility.Visible : Visibility.Collapsed;
         ConnectionToggle.Content = expanded ? "Hide connection" : "Connection...";
+    }
+
+    private void TeamCityBrandLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsOffline) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo("https://www.jetbrains.com/teamcity/") { UseShellExecute = true });
+        }
+        catch (Exception ex) { StatusText.Text = "Could not open the TeamCity website: " + ex.Message; }
     }
 
     private void ConnectionToggle_Click(object sender, RoutedEventArgs e) =>

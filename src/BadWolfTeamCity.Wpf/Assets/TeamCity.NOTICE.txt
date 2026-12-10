@@ -1,0 +1,13 @@
+Third-party integration icon: TeamCity.ico
+
+Copyright © 2026 JetBrains s.r.o. TeamCity and the TeamCity logo are
+trademarks of JetBrains s.r.o.
+
+Source: https://github.com/JetBrains/logos/blob/master/web/teamcity/favicon.ico
+Original Git blob: aaca490fe99604bcbcd9fa9074ef75024ee63ca3
+Brand guidelines: https://www.jetbrains.com/company/brand/
+License: https://github.com/JetBrains/logos/blob/master/LICENSE.txt
+Official product website: https://www.jetbrains.com/teamcity/
+
+The icon is unmodified and used only to identify the TeamCity integration.
+BadWolfTeamCity is independent and is not affiliated with or endorsed by JetBrains.

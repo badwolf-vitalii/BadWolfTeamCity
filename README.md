@@ -95,3 +95,9 @@ dotnet test src/BadWolfTeamCity.sln -c Release
 The automated tests use fake HTTP responses and temporary SQLite databases and do not require a live TeamCity server or credentials. TeamCity operations are read-only; release links are saved in the selected database. Build triggering, log download and kit generation are future features.
 
 See the [TeamCity REST API documentation](https://www.jetbrains.com/help/teamcity/rest/teamcity-rest-api-documentation.html).
+
+## Branding
+
+BadWolfTeamCity is an independent desktop client for TeamCity, not an official JetBrains product. Its executable, windows, tray icon and notification artwork use the independent BadWolfTeamCity icon. The original JetBrains TeamCity favicon is displayed only as a secondary integration identifier in the online connection header and links to the [official TeamCity website](https://www.jetbrains.com/teamcity/).
+
+Copyright © 2026 JetBrains s.r.o. TeamCity and the TeamCity logo are trademarks of JetBrains s.r.o. The unmodified TeamCity favicon is from [JetBrains/logos](https://github.com/JetBrains/logos/blob/master/web/teamcity/favicon.ico), used in accordance with the [JetBrains Brand Guidelines](https://www.jetbrains.com/company/brand/). JetBrains does not sponsor or endorse this application.
