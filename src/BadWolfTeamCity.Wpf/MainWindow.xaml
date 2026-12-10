@@ -51,6 +51,7 @@
     <DockPanel Grid.Row="3" Margin="0,0,0,8">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
         <Button x:Name="OpenButton" Content="Open build" Click="Open_Click" IsEnabled="False"/>
+        <Button x:Name="ArtifactsButton" Content="Artifacts..." Click="Artifacts_Click" IsEnabled="False"/>
         <Button x:Name="ExportButton" Content="Export JSON" Click="Export_Click" IsEnabled="False"/>
       </StackPanel>
       <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Text="Filter (F3)" Margin="0,0,8,0"/>
@@ -62,6 +63,7 @@
               EnableRowVirtualization="True" HeadersVisibility="Column">
       <DataGrid.Columns>
         <DataGridTextColumn Header="Configuration" Binding="{Binding Configuration}" Width="1.5*"/>
+        <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="1.3*" MinWidth="100"/>
         <DataGridTextColumn Header="Build number" Binding="{Binding Number}" Width="2*"/>
         <DataGridTextColumn Header="Branch" Binding="{Binding Branch}" Width="1.3*"/>
         <DataGridTextColumn Header="Status" Binding="{Binding DisplayStatus}" Width="100"/>

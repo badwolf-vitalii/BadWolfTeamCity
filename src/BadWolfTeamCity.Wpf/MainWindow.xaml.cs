@@ -221,6 +221,8 @@ public partial class MainWindow : Window
     {
         if (!_ready) return;
         OpenButton.IsEnabled = !_busy && _client is not null && BuildGrid.SelectedItem is TeamCityBuild;
+        ArtifactsButton.IsEnabled = !_busy && _client is not null &&
+            BuildGrid.SelectedItem is TeamCityBuild { State: "finished" or "running" };
         ExportButton.IsEnabled = !_busy && _view?.IsEmpty == false;
     }
 
@@ -237,6 +239,13 @@ public partial class MainWindow : Window
         if (_busy || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build) return;
         try { Process.Start(new ProcessStartInfo(_client.BuildPage(build.Id).AbsoluteUri) { UseShellExecute = true }); }
         catch (Exception ex) { StatusText.Text = "Could not open build: " + ex.Message; }
+    }
+
+    private void Artifacts_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build) return;
+        var window = new ArtifactsWindow(_client, build) { Owner = this };
+        window.ShowDialog();
     }
 
     private void Export_Click(object sender, RoutedEventArgs e)

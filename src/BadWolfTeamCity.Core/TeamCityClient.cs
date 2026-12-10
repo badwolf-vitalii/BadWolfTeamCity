@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -51,16 +52,19 @@ public sealed class TeamCityClient : IDisposable
         return value;
     }
 
-    private async Task<XElement> GetAsync(string path, CancellationToken ct)
+    private Uri RestUri(string path)
     {
         var url = new Uri(Server, path);
         var rest = new Uri(Server, "app/rest/");
         if (url.Scheme != rest.Scheme || url.Host != rest.Host || url.Port != rest.Port
             || !url.AbsolutePath.StartsWith(rest.AbsolutePath, StringComparison.Ordinal)
-            || url.UserInfo.Length != 0)
+            || url.UserInfo.Length != 0 || url.Fragment.Length != 0)
             throw new InvalidOperationException("The REST URL is outside the configured TeamCity server.");
+        return url;
+    }
 
-        using var response = await _http.GetAsync(url, ct).ConfigureAwait(false);
+    private static void EnsureSuccess(HttpResponseMessage response)
+    {
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             throw new HttpRequestException("TeamCity denied access. Check the token and project permissions.",
                 null, response.StatusCode);
@@ -68,6 +72,12 @@ public sealed class TeamCityClient : IDisposable
             throw new HttpRequestException("TeamCity redirected the API request. Check the server base URL and authentication.",
                 null, response.StatusCode);
         response.EnsureSuccessStatusCode();
+    }
+
+    private async Task<XElement> GetAsync(string path, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync(RestUri(path), ct).ConfigureAwait(false);
+        EnsureSuccess(response);
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var reader = XmlReader.Create(stream, new XmlReaderSettings
         {
@@ -160,6 +170,111 @@ public sealed class TeamCityClient : IDisposable
             ParseDate((string?)e.Element("finishDate")),
             string.Join(", ", e.Element("revisions")?.Elements("revision").Select(r => Attr(r, "version"))
                 .Where(v => v.Length > 0) ?? Enumerable.Empty<string>()))).ToArray();
+    }
+
+    private static string ArtifactRoot(long buildId)
+    {
+        if (buildId <= 0) throw new ArgumentOutOfRangeException(nameof(buildId));
+        return "app/rest/builds/id:" + buildId.ToString(CultureInfo.InvariantCulture) + "/artifacts";
+    }
+
+    private Uri ArtifactUri(long buildId, string href)
+    {
+        var url = RestUri(href);
+        var root = new Uri(Server, ArtifactRoot(buildId));
+        if (url.AbsolutePath != root.AbsolutePath &&
+            !url.AbsolutePath.StartsWith(root.AbsolutePath + "/", StringComparison.Ordinal))
+            throw new InvalidOperationException("The artifact URL is outside the selected build.");
+        return url;
+    }
+
+    public async Task<IReadOnlyList<TeamCityArtifact>> GetArtifactsAsync(long buildId,
+        string? childrenHref = null, CancellationToken ct = default)
+    {
+        var url = ArtifactUri(buildId, childrenHref ?? ArtifactRoot(buildId));
+        const string fields = "file(name,fullName,size,content(href),children(href))";
+        var builder = new UriBuilder(url);
+        var query = builder.Query.TrimStart('?');
+        // Replace an existing fields selector while preserving other parameters.
+        var parts = query.Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => !string.Equals(Uri.UnescapeDataString(p.Split('=')[0]), "fields",
+                StringComparison.OrdinalIgnoreCase));
+        builder.Query = string.Join("&", parts.Append("fields=" + Uri.EscapeDataString(fields)));
+        var root = await GetAsync(builder.Uri.AbsoluteUri, ct).ConfigureAwait(false);
+        Require(root, "files");
+        return root.Elements("file").Select(e =>
+        {
+            var name = (string?)e.Attribute("fullName") ?? Attr(e, "name");
+            var size = long.TryParse(Attr(e, "size"), NumberStyles.None, CultureInfo.InvariantCulture, out var bytes)
+                ? (long?)bytes : null;
+            return new TeamCityArtifact(name, size, (string?)e.Element("content")?.Attribute("href"),
+                (string?)e.Element("children")?.Attribute("href"));
+        }).Where(a => a.Name.Length > 0)
+          .OrderBy(a => a.CanDownload).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+    }
+
+    public async Task DownloadArtifactAsync(long buildId, TeamCityArtifact artifact, string destination,
+        IProgress<ArtifactDownloadProgress>? progress = null, CancellationToken ct = default)
+    {
+        if (!artifact.CanDownload) throw new ArgumentException("Select a downloadable artifact.", nameof(artifact));
+        var url = ArtifactUri(buildId, artifact.ContentHref!);
+        var fullPath = Path.GetFullPath(destination);
+        var temp = Path.Combine(Path.GetDirectoryName(fullPath)!, "." + Guid.NewGuid().ToString("N") + ".part");
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+            .ConfigureAwait(false);
+        EnsureSuccess(response);
+        // Never save an HTML login page in place of a binary artifact. HTML
+        // artifacts themselves remain valid when their name identifies them.
+        var extension = Path.GetExtension(artifact.Name);
+        if (string.Equals(response.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase)
+            && !extension.Equals(".html", StringComparison.OrdinalIgnoreCase)
+            && !extension.Equals(".htm", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("TeamCity returned an HTML page instead of the artifact.");
+
+        var total = response.Content.Headers.ContentLength ?? artifact.Size;
+        long received = 0;
+        var clock = Stopwatch.StartNew();
+        var ownsTemp = false;
+        try
+        {
+            await using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                ownsTemp = true;
+                var buffer = new byte[128 * 1024];
+                progress?.Report(new(0, total));
+                int read;
+                while ((read = await input.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false)) != 0)
+                {
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    received += read;
+                    if (clock.ElapsedMilliseconds >= 100)
+                    {
+                        progress?.Report(new(received, total));
+                        clock.Restart();
+                    }
+                }
+                await output.FlushAsync(ct).ConfigureAwait(false);
+            }
+            if (total.HasValue && received != total.Value)
+                throw new EndOfStreamException("The artifact download is incomplete.");
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, fullPath, overwrite: true);
+            ownsTemp = false;
+            progress?.Report(new(received, total));
+        }
+        finally
+        {
+            if (ownsTemp)
+            {
+                try { File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
     }
 
     public static DateTimeOffset? ParseDate(string? value)

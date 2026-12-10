@@ -17,3 +17,13 @@ public sealed record TeamCityBuild(
         string.IsNullOrEmpty(State) ? Status : State;
     public string Version => Number.Contains('#') ? Number.Split('#')[^1] : Number;
 }
+
+public sealed record TeamCityArtifact(string Name, long? Size, string? ContentHref, string? ChildrenHref)
+{
+    public bool CanDownload => !string.IsNullOrEmpty(ContentHref);
+    public bool CanBrowse => !string.IsNullOrEmpty(ChildrenHref);
+    public string Kind => CanDownload ? "File" : "Folder";
+    public string SizeText => Size is long bytes ? $"{bytes:N0}" : "";
+}
+
+public sealed record ArtifactDownloadProgress(long BytesReceived, long? TotalBytes);
