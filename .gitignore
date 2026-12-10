@@ -10,3 +10,6 @@
 *.local.json
 *.pfx
 .env
+
+# Local release metadata (never commit real release links)
+releases.sqlite3*

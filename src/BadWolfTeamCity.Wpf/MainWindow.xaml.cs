@@ -295,6 +295,8 @@ public partial class MainWindow : Window
         OpenButton.IsEnabled = !_busy && _client is not null && BuildGrid.SelectedItem is TeamCityBuild;
         ArtifactsButton.IsEnabled = !_busy && _client is not null &&
             BuildGrid.SelectedItem is TeamCityBuild { State: "finished" or "running" };
+        ReleaseButton.IsEnabled = !_busy && _client is not null &&
+            BuildGrid.SelectedItem is TeamCityBuild { Id: > 0 };
         ExportButton.IsEnabled = !_busy && _view?.IsEmpty == false;
     }
 
@@ -318,6 +320,20 @@ public partial class MainWindow : Window
         if (_busy || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build) return;
         var window = new ArtifactsWindow(_client, build) { Owner = this };
         window.ShowDialog();
+    }
+
+    private void Release_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build || build.Id <= 0) return;
+        try
+        {
+            var database = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "BadWolfTeamCity", "releases.sqlite3");
+            var store = new ReleaseStore(database);
+            var dialog = new ReleaseWindow(store, _client.Server.AbsoluteUri, build) { Owner = this };
+            if (dialog.ShowDialog() == true) StatusText.Text = "Release links saved.";
+        }
+        catch (Exception ex) { StatusText.Text = "Could not open release details: " + ex.Message; }
     }
 
     private void Export_Click(object sender, RoutedEventArgs e)
