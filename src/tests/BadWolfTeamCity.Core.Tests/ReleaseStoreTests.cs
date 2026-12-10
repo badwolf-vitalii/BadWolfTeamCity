@@ -452,7 +452,7 @@ public sealed class ReleaseStoreTests : IDisposable
     [Fact]
     public void ExistingDatabaseWithoutLocalKitColumnsCanBeReadBeforeEditorMigratesIt()
     {
-        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + Database))
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString()))
         {
             connection.Open();
             using var command = connection.CreateCommand();
