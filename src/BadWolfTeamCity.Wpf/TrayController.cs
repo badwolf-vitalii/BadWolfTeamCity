@@ -19,7 +19,8 @@ internal sealed class TrayController : IDisposable
         try
         {
             var openItem = _menu.Items.Add("Open BadWolfTeamCity");
-            openItem.Click += (_, _) => dispatcher.BeginInvoke(open);
+            // Let the tray context menu dismiss before activating the WPF window.
+            openItem.Click += (_, _) => dispatcher.BeginInvoke(DispatcherPriority.Input, open);
             _menu.Items.Add(new Forms.ToolStripSeparator());
             var exitItem = _menu.Items.Add("Exit");
             exitItem.Click += (_, _) => dispatcher.BeginInvoke(exit);
@@ -35,7 +36,11 @@ internal sealed class TrayController : IDisposable
             _icon.ContextMenuStrip = _menu;
             _icon.MouseDoubleClick += (_, e) =>
             {
-                if (e.Button == Forms.MouseButtons.Left) dispatcher.BeginInvoke(open);
+                if (e.Button != Forms.MouseButtons.Left) return;
+                // NotifyIcon is created on the WPF UI thread. Handle the direct
+                // user gesture immediately, rather than delaying activation.
+                if (dispatcher.CheckAccess()) open();
+                else dispatcher.Invoke(open);
             };
         }
         catch

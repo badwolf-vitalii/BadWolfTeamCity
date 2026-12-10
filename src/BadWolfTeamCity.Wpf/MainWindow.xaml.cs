@@ -189,10 +189,33 @@ public partial class MainWindow : Window
     private void RestoreFromTray()
     {
         if (_closed) return;
+
+        var restoreState = _restoreState;
         ShowInTaskbar = true;
-        WindowState = _restoreState;
+        if (WindowState == WindowState.Minimized)
+            WindowState = restoreState;
         if (!IsVisible) Show();
-        Activate();
+
+        // A visible owned modal dialog must be activated instead of its
+        // disabled owner (including dialogs opened by an optional provider).
+        Window target = this;
+        while (target.OwnedWindows.OfType<Window>()
+            .FirstOrDefault(w => w.IsVisible && w.WindowState != WindowState.Minimized) is { } dialog)
+            target = dialog;
+
+        // Show/Activate alone can leave a restored notification-area window
+        // behind other applications. Raise it for this explicit user action,
+        // then restore its original topmost setting immediately.
+        var wasTopmost = target.Topmost;
+        try
+        {
+            if (!wasTopmost) target.SetCurrentValue(TopmostProperty, true);
+            target.Activate();
+        }
+        finally
+        {
+            if (!wasTopmost) target.SetCurrentValue(TopmostProperty, false);
+        }
     }
 
     private async Task RunAsync(string message, Func<CancellationToken, Task> action)
