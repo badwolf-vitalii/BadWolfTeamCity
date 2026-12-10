@@ -11,6 +11,7 @@ internal sealed class TrayController : IDisposable
     private readonly Forms.NotifyIcon _icon;
     private readonly Forms.ContextMenuStrip _menu;
     private System.Drawing.Icon? _appIcon;
+    private bool _restoreOnLeftMouseUp;
 
     internal TrayController(Dispatcher dispatcher, Action open, Action exit)
     {
@@ -19,8 +20,8 @@ internal sealed class TrayController : IDisposable
         try
         {
             var openItem = _menu.Items.Add("Open BadWolfTeamCity");
-            // Let the tray context menu dismiss before activating the WPF window.
-            openItem.Click += (_, _) => dispatcher.BeginInvoke(DispatcherPriority.Input, open);
+            // Let the native tray/menu input and dismissal finish before restoring.
+            openItem.Click += (_, _) => dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, open);
             _menu.Items.Add(new Forms.ToolStripSeparator());
             var exitItem = _menu.Items.Add("Exit");
             exitItem.Click += (_, _) => dispatcher.BeginInvoke(exit);
@@ -34,13 +35,24 @@ internal sealed class TrayController : IDisposable
             _icon.Icon = _appIcon;
             _icon.Text = "BadWolfTeamCity";
             _icon.ContextMenuStrip = _menu;
+            // NotifyIcon raises MouseDoubleClick during the second mouse-down.
+            // Restoring there lets the shell's remaining click processing take
+            // the foreground back. Wait for the matching left mouse-up.
+            _icon.MouseDown += (_, e) =>
+            {
+                if (e.Button == Forms.MouseButtons.Left && e.Clicks < 2)
+                    _restoreOnLeftMouseUp = false;
+            };
             _icon.MouseDoubleClick += (_, e) =>
             {
-                if (e.Button != Forms.MouseButtons.Left) return;
-                // NotifyIcon is created on the WPF UI thread. Handle the direct
-                // user gesture immediately, rather than delaying activation.
-                if (dispatcher.CheckAccess()) open();
-                else dispatcher.Invoke(open);
+                if (e.Button == Forms.MouseButtons.Left)
+                    _restoreOnLeftMouseUp = true;
+            };
+            _icon.MouseUp += (_, e) =>
+            {
+                if (e.Button != Forms.MouseButtons.Left || !_restoreOnLeftMouseUp) return;
+                _restoreOnLeftMouseUp = false;
+                dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, open);
             };
         }
         catch

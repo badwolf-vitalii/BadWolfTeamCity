@@ -191,31 +191,27 @@ public partial class MainWindow : Window
         if (_closed) return;
 
         var restoreState = _restoreState;
+        ShowActivated = true;
         ShowInTaskbar = true;
         if (WindowState == WindowState.Minimized)
             WindowState = restoreState;
         if (!IsVisible) Show();
 
-        // A visible owned modal dialog must be activated instead of its
-        // disabled owner (including dialogs opened by an optional provider).
-        Window target = this;
-        while (target.OwnedWindows.OfType<Window>()
-            .FirstOrDefault(w => w.IsVisible && w.WindowState != WindowState.Minimized) is { } dialog)
-            target = dialog;
+        // Allow WPF to finish showing/restoring the HWND and processing
+        // taskbar visibility changes before raising the final active window.
+        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+        {
+            if (_closed || !IsVisible || WindowState == WindowState.Minimized) return;
 
-        // Show/Activate alone can leave a restored notification-area window
-        // behind other applications. Raise it for this explicit user action,
-        // then restore its original topmost setting immediately.
-        var wasTopmost = target.Topmost;
-        try
-        {
-            if (!wasTopmost) target.SetCurrentValue(TopmostProperty, true);
-            target.Activate();
-        }
-        finally
-        {
-            if (!wasTopmost) target.SetCurrentValue(TopmostProperty, false);
-        }
+            // Activate the deepest visible owned dialog, not its disabled owner.
+            Window target = this;
+            while (target.OwnedWindows.OfType<Window>()
+                .FirstOrDefault(w => w.IsVisible && w.WindowState != WindowState.Minimized) is { } dialog)
+                target = dialog;
+
+            if (!ForegroundWindowActivator.TryActivate(target))
+                Debug.WriteLine("Tray restore: Windows did not grant foreground activation; the window was raised without stealing keyboard input.");
+        }));
     }
 
     private async Task RunAsync(string message, Func<CancellationToken, Task> action)
