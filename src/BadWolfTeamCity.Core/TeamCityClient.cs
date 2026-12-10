@@ -150,6 +150,8 @@ public sealed class TeamCityClient : IDisposable
             .Where(c => c.Id.Length > 0).OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
+    private const string BuildFields = "build(id,buildTypeId,buildType(name),number,branchName,status,state,queuedDate,startDate,finishDate,revisions(revision(version)))";
+
     public async Task<IReadOnlyList<TeamCityBuild>> GetBuildsAsync(string projectId,
         string? configurationId, int count = 100, CancellationToken ct = default)
     {
@@ -159,8 +161,43 @@ public sealed class TeamCityClient : IDisposable
             : "buildType:(id:" + Id(configurationId) + ")";
         var locator = scope + ",defaultFilter:false,branch:default:any,count:" +
             count.ToString(CultureInfo.InvariantCulture);
-        var fields = "build(id,buildTypeId,buildType(name),number,branchName,status,state,queuedDate,startDate,finishDate,revisions(revision(version)))";
-        var root = await GetAsync("app/rest/builds" + Query(locator, fields), ct).ConfigureAwait(false);
+        var root = await GetAsync("app/rest/builds" + Query(locator, BuildFields), ct).ConfigureAwait(false);
+        return ParseBuilds(root);
+    }
+
+    /// <summary>Retrieve every running build and recently finished builds for the project, across branches.</summary>
+    public async Task<IReadOnlyList<TeamCityBuild>> GetMonitorBuildsAsync(string projectId,
+        DateTimeOffset finishedSinceUtc, CancellationToken ct = default)
+    {
+        var scope = "affectedProject:(id:" + Id(projectId) + "),defaultFilter:false,branch:default:any,count:200";
+        var since = finishedSinceUtc.UtcDateTime.ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture) + "+0000";
+        var running = await GetMonitorPagesAsync(scope + ",state:running", ct).ConfigureAwait(false);
+        // Read finishes second so a build completing during the running query is
+        // represented by its final state rather than a stale running state.
+        var finished = await GetMonitorPagesAsync(scope + ",state:finished,finishDate:(date:" + since +
+            ",condition:after)", ct).ConfigureAwait(false);
+        return running.Concat(finished).GroupBy(b => b.Id)
+            .Select(g => g.Last()).ToArray();
+    }
+
+    private async Task<IReadOnlyList<TeamCityBuild>> GetMonitorPagesAsync(string locator, CancellationToken ct)
+    {
+        string? path = "app/rest/builds" + Query(locator, "nextHref," + BuildFields);
+        var pages = new HashSet<string>(StringComparer.Ordinal);
+        var rows = new List<TeamCityBuild>();
+        while (!string.IsNullOrEmpty(path))
+        {
+            if (!pages.Add(path) || pages.Count > 100)
+                throw new InvalidDataException("Unexpected build monitoring pagination.");
+            var root = await GetAsync(path, ct).ConfigureAwait(false);
+            rows.AddRange(ParseBuilds(root));
+            path = (string?)root.Attribute("nextHref");
+        }
+        return rows;
+    }
+
+    private static IReadOnlyList<TeamCityBuild> ParseBuilds(XElement root)
+    {
         Require(root, "builds");
         return root.Elements("build").Select(e => new TeamCityBuild(
             long.Parse(Attr(e, "id"), CultureInfo.InvariantCulture),

@@ -1,4 +1,6 @@
 using System.Windows.Threading;
+using BadWolfTeamCity.Core;
+using Microsoft.Toolkit.Uwp.Notifications;
 using Forms = System.Windows.Forms;
 
 namespace BadWolfTeamCity.Wpf;
@@ -38,6 +40,34 @@ internal sealed class TrayController : IDisposable
 
     internal void ShowIcon() => _icon.Visible = true;
     internal void HideIcon() => _icon.Visible = false;
+
+    internal bool Notify(BuildEvent change, Uri buildPage)
+    {
+        var build = change.Build;
+        var description = string.IsNullOrWhiteSpace(build.Branch)
+            ? build.Configuration : build.Configuration + " · " + build.Branch;
+        try
+        {
+            // Native Windows toast, retained by Notification Center according to
+            // the user's notification settings. Clicking opens the build page.
+            new ToastContentBuilder()
+                .AddText(change.Title)
+                .AddText(description)
+                .AddText(change.Details)
+                .SetProtocolActivation(buildPage)
+                .Show();
+            return true;
+        }
+        catch
+        {
+            // A restricted or unsupported toast environment should not stop
+            // monitoring. Fall back to the existing notification-area icon.
+            _icon.Visible = true;
+            _icon.ShowBalloonTip(5000, change.Title, description + "\n" + change.Details,
+                change.Title == "Build failed" ? Forms.ToolTipIcon.Error : Forms.ToolTipIcon.Info);
+            return false;
+        }
+    }
 
     public void Dispose()
     {

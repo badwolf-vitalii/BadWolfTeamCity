@@ -17,6 +17,8 @@
     <Border Grid.Row="0" Background="{DynamicResource HeaderBrush}" CornerRadius="8" Padding="12,8" Margin="0,0,0,10">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock x:Name="MonitorStatus" Visibility="Collapsed" VerticalAlignment="Center"
+                     Margin="0,0,10,0" Foreground="{DynamicResource HeaderMutedBrush}"/>
           <TextBlock x:Name="ServerVersion" Text="Not connected" VerticalAlignment="Center" Margin="0,0,8,0"
                      Foreground="{DynamicResource HeaderMutedBrush}"/>
           <Button x:Name="ConnectionToggle" Style="{StaticResource HeaderButtonStyle}" Content="Hide connection"
@@ -102,7 +104,7 @@
                     <TextBlock Text="{Binding ReleaseCount, StringFormat={}{0} saved release(s)}"/>
                   </Path.ToolTip>
                 </Path>
-                <TextBlock Style="{StaticResource GridTextStyle}" Text="{Binding Version}" Margin="5,0,9,0"/>
+                <TextBlock Style="{StaticResource GridTextStyle}" Text="{Binding Version}" Margin="5,0,9,0" ToolTip="{Binding Number}"/>
               </DockPanel>
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>

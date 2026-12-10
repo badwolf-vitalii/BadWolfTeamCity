@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Threading;
 using BadWolfTeamCity.Core;
 using Microsoft.Win32;
 
@@ -34,6 +35,16 @@ public partial class MainWindow : Window
     private ReleaseStore CreateReleaseStore() => SettingsStore.CreateReleaseStore(
         _settings.ReleaseDatabasePath, _settings.ReleaseDatabaseReadOnly);
     private TrayController? _tray;
+    private readonly DispatcherTimer _monitorTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    private MonitorSession? _monitor;
+    private bool _monitorPollRunning;
+    private sealed class MonitorSession(TeamCityClient client, TeamCityProject project)
+    {
+        internal TeamCityClient Client { get; } = client;
+        internal TeamCityProject Project { get; } = project;
+        internal BuildMonitorTracker Tracker { get; } = new();
+        internal CancellationTokenSource Cancellation { get; } = new();
+    }
     private WindowState _restoreState = WindowState.Normal;
     private static readonly BuildConfiguration AllConfigurations = new("", "All configurations");
 
@@ -69,15 +80,8 @@ public partial class MainWindow : Window
         _ready = true;
         ApplyTheme();
         UpdateDatabaseLabel();
+        _monitorTimer.Tick += MonitorTimer_Tick;
         ApplyAccessMode();
-        try
-        {
-            _tray = new TrayController(Dispatcher, RestoreFromTray, Close);
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = "Tray unavailable: " + ex.Message;
-        }
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -101,6 +105,22 @@ public partial class MainWindow : Window
         {
             SetConnectionExpanded(_client is null);
             if (_client is null) ServerVersion.Text = "Not connected";
+        }
+        MonitorStatus.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
+        if (IsOffline)
+        {
+            StopMonitoring();
+            _tray?.Dispose();
+            _tray = null;
+        }
+        else if (_tray is null)
+        {
+            try
+            {
+                _tray = new TrayController(Dispatcher, RestoreFromTray, Close);
+                _tray.ShowIcon();
+            }
+            catch (Exception ex) { StatusText.Text = "Tray unavailable: " + ex.Message; }
         }
         UpdateButtons();
     }
@@ -136,7 +156,7 @@ public partial class MainWindow : Window
             _restoreState = WindowState;
             return;
         }
-        if (_tray is null) return;
+        if (IsOffline || _tray is null) return;
         try
         {
             // Make the restore entry available before removing the taskbar window.
@@ -159,7 +179,6 @@ public partial class MainWindow : Window
         WindowState = _restoreState;
         if (!IsVisible) Show();
         Activate();
-        _tray?.HideIcon();
     }
 
     private async Task RunAsync(string message, Func<CancellationToken, Task> action)
@@ -189,6 +208,7 @@ public partial class MainWindow : Window
                 BusyIndicator.Visibility = Visibility.Collapsed;
                 if (_settingsWarning is not null) StatusText.Text += " | " + _settingsWarning;
                 UpdateButtons();
+                EnsureMonitoring();
             }
         }
     }
@@ -205,6 +225,7 @@ public partial class MainWindow : Window
         try
         {
             if (clearToken) TokenInput.Clear();
+            StopMonitoring();
             _client?.Dispose();
             _client = null;
             ServerVersion.Text = "Not connected";
@@ -227,6 +248,7 @@ public partial class MainWindow : Window
 
     private Task ConnectAsync() => IsOffline ? RefreshAsync() : RunAsync("Connecting to TeamCity...", async ct =>
     {
+        StopMonitoring();
         SetConnectionExpanded(true);
         ClearBuilds();
         Projects.ItemsSource = null;
@@ -405,6 +427,7 @@ public partial class MainWindow : Window
         var wasOffline = IsOffline;
         var dialog = new DatabaseSettingsWindow(_settings.ReleaseDatabasePath, _settings.ReleaseDatabaseReadOnly) { Owner = this };
         if (dialog.ShowDialog() != true) return;
+        StopMonitoring();
         try
         {
             var updated = _settings with
@@ -419,6 +442,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             StatusText.Text = "Could not save database settings: " + ex.Message;
+            EnsureMonitoring();
             return;
         }
 
@@ -465,12 +489,16 @@ public partial class MainWindow : Window
         else StatusText.Text = "Release database settings saved.";
     }
 
-    private async void Project_Changed(object sender, SelectionChangedEventArgs e) =>
+    private async void Project_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || _busy || _closed) return;
+        StopMonitoring();
         await RunAsync("Loading configurations...", async ct =>
         {
             await LoadConfigurationsAsync(null, ct);
             SaveSettings();
         });
+    }
 
     private async void Configuration_Changed(object sender, SelectionChangedEventArgs e) => await RefreshAsync();
     private async void History_Changed(object sender, SelectionChangedEventArgs e) => await RefreshAsync();
@@ -485,6 +513,157 @@ public partial class MainWindow : Window
             else await LoadBuildsAsync(ct);
             SaveSettings();
         });
+
+    private void EnsureMonitoring()
+    {
+        if (_closed || IsOffline || _client is null || Projects.SelectedItem is not TeamCityProject project ||
+            Configurations.ItemsSource is null)
+        {
+            StopMonitoring();
+            return;
+        }
+        if (_monitor is { } current && ReferenceEquals(current.Client, _client) &&
+            current.Project.Id == project.Id) return;
+
+        StopMonitoring();
+        _monitor = new MonitorSession(_client, project);
+        MonitorStatus.Text = "Monitoring...";
+        MonitorStatus.ToolTip = "All configurations in " + project.DisplayName;
+        _monitorTimer.Start();
+        _ = PollMonitorAsync();
+    }
+
+    private void StopMonitoring()
+    {
+        _monitorTimer.Stop();
+        var previous = _monitor;
+        _monitor = null;
+        if (previous is not null)
+        {
+            previous.Cancellation.Cancel();
+            previous.Cancellation.Dispose();
+        }
+        MonitorStatus.Text = "";
+        MonitorStatus.ToolTip = null;
+    }
+
+    private async void MonitorTimer_Tick(object? sender, EventArgs e) => await PollMonitorAsync();
+
+    private bool IsCurrentMonitor(MonitorSession session) =>
+        !_closed && !IsOffline && ReferenceEquals(_monitor, session) &&
+        ReferenceEquals(_client, session.Client) &&
+        (Projects.SelectedItem as TeamCityProject)?.Id == session.Project.Id;
+
+    private async Task PollMonitorAsync()
+    {
+        if (_monitorPollRunning || _busy || _monitor is not { } session || !IsCurrentMonitor(session)) return;
+        _monitorPollRunning = true;
+        var ct = session.Cancellation.Token;
+        var pollStarted = DateTimeOffset.UtcNow;
+        try
+        {
+            var observed = await session.Client.GetMonitorBuildsAsync(session.Project.Id,
+                session.Tracker.FinishedSince(pollStarted), ct);
+            if (!IsCurrentMonitor(session) || ct.IsCancellationRequested) return;
+
+            var changes = session.Tracker.Observe(observed, pollStarted);
+            var fallback = false;
+            foreach (var change in changes)
+            {
+                if (_tray is null) { fallback = true; continue; }
+                try
+                {
+                    if (!_tray.Notify(change, session.Client.BuildPage(change.Build.Id))) fallback = true;
+                }
+                catch { fallback = true; }
+            }
+
+            // Update the shared catalogue even when the main window is hidden.
+            // Do not write to a newly selected database after the session changed.
+            IReadOnlyDictionary<long, int>? counts = null;
+            string? databaseWarning = null;
+            try
+            {
+                var store = CreateReleaseStore();
+                var configurations = (Configurations.ItemsSource as IEnumerable<BuildConfiguration> ?? [])
+                    .Where(c => c.Id.Length != 0).ToArray();
+                var server = session.Client.Server.AbsoluteUri;
+                counts = await Task.Run(() =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    new BuildCatalogStore(store).Publish(server, session.Project, configurations, observed);
+                    return store.GetReleaseCounts(server);
+                }, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex) { databaseWarning = ex.Message; }
+
+            if (!IsCurrentMonitor(session) || ct.IsCancellationRequested) return;
+            MonitorStatus.Text = databaseWarning is not null ? "Monitor: cache error" :
+                fallback ? "Monitor: notification issue" : "Monitoring";
+            MonitorStatus.ToolTip = databaseWarning ?? (fallback
+                ? "Native notifications were unavailable for at least one event. Check Windows notification settings."
+                : $"All configurations in {session.Project.DisplayName}\nLast checked: {DateTime.Now:HH:mm:ss}");
+            if (!_busy) ApplyMonitorRows(observed, counts);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (IsCurrentMonitor(session))
+            {
+                MonitorStatus.Text = "Monitor: retrying";
+                MonitorStatus.ToolTip = "TeamCity monitoring failed. Will retry automatically. " + ex.Message;
+            }
+        }
+        finally { _monitorPollRunning = false; }
+    }
+
+    private void ApplyMonitorRows(IReadOnlyList<TeamCityBuild> observed, IReadOnlyDictionary<long, int>? counts)
+    {
+        if (_buildRows is not { } rows || _view is null) return;
+        var configuration = (Configurations.SelectedItem as BuildConfiguration)?.Id;
+        var size = HistorySize.SelectedItem is int count ? count : 100;
+        var selectedId = (BuildGrid.SelectedItem as TeamCityBuild)?.Id;
+        var merged = rows.ToDictionary(b => b.Id);
+        foreach (var build in observed)
+        {
+            if (!string.IsNullOrEmpty(configuration) && build.ConfigurationId != configuration) continue;
+            merged.TryGetValue(build.Id, out var previous);
+            // A poll that raced with F5 must not turn a finished build back into a running one.
+            if (previous?.State == "finished" && build.State != "finished") continue;
+            merged[build.Id] = build with { ReleaseCount = previous?.ReleaseCount ??
+                (counts is null ? null : counts.GetValueOrDefault(build.Id)) };
+        }
+
+        var desired = merged.Values.OrderByDescending(b => b.Id).Take(size).ToArray();
+        if (rows.SequenceEqual(desired)) return;
+        // Keep the existing collection view (including the user's sorting and filters).
+        for (var i = 0; i < desired.Length; i++)
+        {
+            if (i < rows.Count && rows[i].Id == desired[i].Id)
+            {
+                if (rows[i] != desired[i]) rows[i] = desired[i];
+                continue;
+            }
+            var existing = -1;
+            for (var j = i + 1; j < rows.Count; j++)
+                if (rows[j].Id == desired[i].Id) { existing = j; break; }
+            if (existing >= 0)
+            {
+                rows.Move(existing, i);
+                if (rows[i] != desired[i]) rows[i] = desired[i];
+            }
+            else rows.Insert(i, desired[i]);
+        }
+        while (rows.Count > desired.Length) rows.RemoveAt(rows.Count - 1);
+        if (selectedId.HasValue)
+        {
+            var selected = rows.FirstOrDefault(b => b.Id == selectedId.Value);
+            if (selected is not null && _view.Contains(selected)) BuildGrid.SelectedItem = selected;
+        }
+        ShowCount();
+        UpdateButtons();
+    }
 
     private void ClearBuilds()
     {
@@ -696,6 +875,8 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs e)
     {
         _closed = true;
+        StopMonitoring();
+        _monitorTimer.Tick -= MonitorTimer_Tick;
         _tray?.Dispose();
         _tray = null;
         _lifetime.Cancel();

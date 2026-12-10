@@ -20,6 +20,9 @@ public sealed record TeamCityBuild(
     public DateTime? FinishedLocal => Finished?.LocalDateTime;
     public string DisplayStatus => State == "finished" ? Status :
         string.IsNullOrEmpty(State) ? Status : State;
+    private static readonly Regex NumericVersion = new(
+        @"\A[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex BranchVersion = new(
         @"\A(?<base>[0-9]+\.[0-9]+\.[0-9]+)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?<build>[0-9]+)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -28,11 +31,14 @@ public sealed record TeamCityBuild(
     {
         get
         {
-            var raw = Number[(Number.LastIndexOf('#') + 1)..];
-            // GitVersion-style branch labels sit between the base version
-            // and the final numeric build counter. Keep other formats intact.
+            var number = Number ?? "";
+            var raw = number[(number.LastIndexOf('#') + 1)..].Trim();
+            // The agent can assign a temporary build counter, hash, parameter
+            // expression, or incomplete version before the real number arrives.
+            // Never present arbitrary build numbers as verified version strings.
+            if (NumericVersion.IsMatch(raw)) return raw;
             var match = BranchVersion.Match(raw);
-            return match.Success ? match.Groups["base"].Value + "." + match.Groups["build"].Value : raw;
+            return match.Success ? match.Groups["base"].Value + "." + match.Groups["build"].Value : "";
         }
     }
 }

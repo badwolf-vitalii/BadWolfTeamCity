@@ -4,7 +4,7 @@ A Windows desktop client for TeamCity. Connect to a TeamCity server from your ow
 
 ## Requirements
 
-- Windows 10 or 11
+- Windows 10 version 1809 or later, or Windows 11
 - .NET 8 SDK and Visual Studio 2022 with the .NET desktop development workload
 - For editors: network access to TeamCity (including a VPN if required) and an access token with the required project permissions
 - For offline viewers: access to a populated shared release database; no TeamCity account or token required
@@ -18,11 +18,19 @@ A Windows desktop client for TeamCity. Connect to a TeamCity server from your ow
 5. Optionally select **Remember token on this PC**, then click **Connect**.
 6. Select a project and build configuration (or all configurations). Choose the history size and use the filter to narrow the results.
 
-After connecting, the connection settings collapse automatically. Use **Connection...** in the header to reopen them. The header's **Dark / Light** switch changes the appearance of both the main window and artifact browser; the selected theme is remembered between launches, even before connecting. Minimizing the main window hides it in the Windows notification area. Double-click the tray icon or select **Open** from its context menu to restore the previous window state. Select **Exit** in the tray menu or close the main window to quit.
+After connecting, the connection settings collapse automatically. Use **Connection...** in the header to reopen them. The header's **Dark / Light** switch changes the appearance of both the main window and artifact browser; the selected theme is remembered between launches, even before connecting. In connected/editor mode, minimizing the main window hides it in the Windows notification area. Double-click the tray icon or select **Open** from its context menu to restore the previous window state. Select **Exit** in the tray menu or close the main window to quit. Read-only viewers minimize normally to the taskbar and do not run a tray monitor.
 
-F5 refreshes the build history; F3 focuses its filter. Alt+O (**Open in TeamCity**) opens the selected build in your browser, Alt+A opens its artifacts, Alt+R edits its release links, and Alt+E exports the visible build history. Double-click a build to open its Release dialog. **Export JSON** saves the currently displayed rows, including their build numbers and revisions when available. The Version column and exported Version field use the final segment after # (or the full number when # is absent). Branch-labelled versions in the form `major.minor.patch-branch.counter` are normalized to `major.minor.patch.counter`, e.g. `1.2.3-release.45` becomes `1.2.3.45`. Other version formats remain intact. The original Build number and Branch are preserved, and the filter also matches the normalized version. These are not independently verified assembly versions.
+F5 refreshes the build history; F3 focuses its filter. Alt+O (**Open in TeamCity**) opens the selected build in your browser, Alt+A opens its artifacts, Alt+R edits its release links, and Alt+E exports the visible build history. Double-click a build to open its Release dialog. **Export JSON** saves the currently displayed rows, including their build numbers and revisions when available. The Version column and exported Version field use the final segment after # (or the full number when # is absent). Branch-labelled versions in the form `major.minor.patch-branch.counter` are normalized to `major.minor.patch.counter`, e.g. `1.2.3-release.45` becomes `1.2.3.45`. Only recognized numeric versions (three or four components, including the branch-labelled format above) are shown in Version. Temporary counters, hashes, unresolved parameters, missing or malformed versions remain blank; the original Build number is always preserved. The displayed version updates when TeamCity assigns the final number. The original Build number and Branch are preserved, and the filter also matches the normalized version. These are not independently verified assembly versions.
 
 Select a build and click **Artifacts...** to browse the published files. Open folders with **Browse** or by double-clicking; use **Back** to return. Select a file and click **Download...** to choose its destination. Archives are downloaded as published, without automatic extraction. Downloads stream directly to a temporary file next to the destination and are moved into place only after successful completion. Use **Cancel** to stop a download. The token must grant permission to view/download the build's artifacts; redirected downloads are not followed.
+
+## Build monitoring (editor mode only)
+
+After a successful Connect, the application checks all configurations and branches of the selected project every 30 seconds, regardless of the visible configuration, history size or text/release filters. The first successful poll establishes a baseline without notifying about historical builds; builds already running are monitored for completion. Subsequent polls retrieve running builds and builds finished since the previous successful poll (with an overlapping time window). The stable build ID prevents duplicate start or finish notifications when build numbers change. Very short builds that finish between checks can produce both events. Missing/deleted builds are not treated as finished. Changing project or reconnecting starts a new monitoring session; read-only mode never starts monitoring. Network failures are shown in the header and retried on subsequent polls without advancing the successful-poll cursor.
+
+Windows toast notifications report the configuration, branch, version when available, build ID and the lifecycle result (started, succeeded, failed or cancelled). Clicking a native toast opens the build in TeamCity. Windows notification settings and Do Not Disturb determine whether toasts appear and remain in Notification Center. If native toast delivery throws an error, a tray balloon is attempted instead. Monitoring continues while minimized; the main window's Close button and tray Exit stop monitoring. The app must remain running and connected; it does not monitor while closed.
+
+Observed builds are also published to the shared SQLite catalogue and the visible history updates without showing the foreground loading indicator. Existing cached builds are retained; finished builds are not overwritten by an older running observation. The header indicates monitoring state and the last successful check or an error. Read-only clients still use F5 to refresh from SQLite.
 
 ## Release links
 
@@ -84,6 +92,6 @@ dotnet build src/BadWolfTeamCity.sln -c Release
 dotnet test src/BadWolfTeamCity.sln -c Release
 ```
 
-The automated tests use fake HTTP responses and temporary SQLite databases and do not require a live TeamCity server or credentials. TeamCity operations are read-only; release links are saved in the selected database. Build triggering, log download, kit generation, and background monitoring are future features.
+The automated tests use fake HTTP responses and temporary SQLite databases and do not require a live TeamCity server or credentials. TeamCity operations are read-only; release links are saved in the selected database. Build triggering, log download and kit generation are future features.
 
 See the [TeamCity REST API documentation](https://www.jetbrains.com/help/teamcity/rest/teamcity-rest-api-documentation.html).

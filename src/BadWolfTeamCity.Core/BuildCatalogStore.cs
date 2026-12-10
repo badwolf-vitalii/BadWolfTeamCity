@@ -76,7 +76,9 @@ public sealed class BuildCatalogStore(ReleaseStore database)
             INSERT INTO cached_builds (server_url, project_id, build_id, configuration_id, build_json)
             VALUES ($server, $project, $id, $configuration, $metadata)
             ON CONFLICT(server_url, project_id, build_id) DO UPDATE SET
-                configuration_id = excluded.configuration_id, build_json = excluded.build_json;
+                configuration_id = excluded.configuration_id, build_json = excluded.build_json
+            WHERE NOT (json_extract(cached_builds.build_json, '$.State') = 'finished'
+                       AND json_extract(excluded.build_json, '$.State') <> 'finished');
             """;
         command.Parameters.AddWithValue("$server", key);
         command.Parameters.AddWithValue("$project", project.Id);
