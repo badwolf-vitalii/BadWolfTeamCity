@@ -225,6 +225,36 @@ public sealed class TeamCityClient : IDisposable
         return url;
     }
 
+    /// <summary>Check published artifact metadata without downloading any files.</summary>
+    public async Task<bool> HasDownloadableArtifactsAsync(long buildId, CancellationToken ct = default)
+    {
+        var pending = new Queue<string>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        pending.Enqueue(ArtifactRoot(buildId));
+        while (pending.TryDequeue(out var href))
+        {
+            ct.ThrowIfCancellationRequested();
+            var uri = ArtifactUri(buildId, href).AbsoluteUri;
+            if (!visited.Add(uri)) continue;
+            if (visited.Count > 100)
+                throw new InvalidDataException("Too many artifact folders to check.");
+
+            var items = await GetArtifactsAsync(buildId, uri, ct).ConfigureAwait(false);
+            foreach (var item in items)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (item.CanDownload)
+                {
+                    // Confirm this is a link for this build, not a foreign URI.
+                    _ = ArtifactUri(buildId, item.ContentHref!);
+                    return true;
+                }
+                if (item.CanBrowse) pending.Enqueue(item.ChildrenHref!);
+            }
+        }
+        return false;
+    }
+
     public async Task<IReadOnlyList<TeamCityArtifact>> GetArtifactsAsync(long buildId,
         string? childrenHref = null, CancellationToken ct = default)
     {

@@ -13,6 +13,7 @@ public partial class ReleaseWindow : Window
     private readonly ReleaseStore _store;
     private readonly string _server;
     private readonly long _buildId;
+    private readonly TeamCityClient? _artifactClient;
     private readonly IReadOnlyList<BuildRelease> _original;
     private readonly ObservableCollection<DraftRelease> _drafts;
     private DraftRelease? _selected;
@@ -55,9 +56,10 @@ public partial class ReleaseWindow : Window
     }
 
     public ReleaseWindow(ReleaseStore store, string server, TeamCityBuild build,
-        IReadOnlyList<BuildRelease> original)
+        IReadOnlyList<BuildRelease> original, TeamCityClient? artifactClient = null)
     {
         _store = store;
+        _artifactClient = store.IsReadOnly ? null : artifactClient;
         _server = server;
         _buildId = build.Id;
         _original = original;
@@ -89,10 +91,33 @@ public partial class ReleaseWindow : Window
         else ShowSelected(null);
     }
 
-    private void Window_Loaded(object sender, RoutedEventArgs e)
+    private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         if (_selected is not null) ConfigurationInput.Focus();
         else ReleaseList.Focus();
+
+        // The dialog stays usable while artifact metadata is checked. Never
+        // contact TeamCity in read-only mode or show the action speculatively.
+        if (_store.IsReadOnly || _artifactClient is null) return;
+
+        using var probe = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        EventHandler cancelOnClose = (_, _) => probe.Cancel();
+        Closed += cancelOnClose;
+        try
+        {
+            var hasArtifacts = await _artifactClient.HasDownloadableArtifactsAsync(_buildId, probe.Token);
+            if (!probe.IsCancellationRequested && IsVisible && hasArtifacts)
+                MakeKitButton.Visibility = Visibility.Visible;
+        }
+        catch (OperationCanceledException) when (probe.IsCancellationRequested)
+        {
+            if (IsVisible) ActionHint.ToolTip = "Artifact availability could not be checked in time.";
+        }
+        catch (Exception ex)
+        {
+            if (IsVisible) ActionHint.ToolTip = "Could not check artifact availability: " + ex.Message;
+        }
+        finally { Closed -= cancelOnClose; }
     }
 
     private void Release_Changed(object sender, SelectionChangedEventArgs e)

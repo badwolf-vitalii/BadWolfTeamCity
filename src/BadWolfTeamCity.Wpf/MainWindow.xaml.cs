@@ -792,7 +792,8 @@ public partial class MainWindow : Window
             ShowCount();
             // A shared database may have changed since the build list was loaded.
             // Saving has its own progress indicator inside the release dialog.
-            var dialog = new ReleaseWindow(store, server, build, original) { Owner = this };
+            var dialog = new ReleaseWindow(store, server, build, original,
+                store.IsReadOnly ? null : _client) { Owner = this };
             var saved = dialog.ShowDialog() == true;
             if (_closed) return;
             UpdateReleaseCount(build.Id, saved ? dialog.SavedReleaseCount : original.Count);

@@ -78,6 +78,94 @@ public sealed class ArtifactTests
         Assert.Equal(2, calls);
     }
 
+    [Fact]
+    public async Task EmptyArtifactListDoesNotAdvertiseKit()
+    {
+        var calls = 0;
+        using var client = new TeamCityClient("https://example.test", "fake-token",
+            new FakeHandler(req =>
+            {
+                calls++;
+                Assert.Equal("/app/rest/builds/id:42/artifacts", req.RequestUri!.AbsolutePath);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent("<files count=\"0\"/>", Encoding.UTF8, "application/xml") };
+            }));
+        Assert.False(await client.HasDownloadableArtifactsAsync(42));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task DirectArtifactIsDetectedWithoutDownloading()
+    {
+        var calls = 0;
+        using var client = new TeamCityClient("https://example.test", "fake-token", new FakeHandler(req =>
+        {
+            calls++;
+            Assert.Equal("/app/rest/builds/id:42/artifacts", req.RequestUri!.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    <files><file name="kit.zip"><content href="/app/rest/builds/id:42/artifacts/content/kit.zip"/></file></files>
+                    """, Encoding.UTF8, "application/xml")
+            };
+        }));
+        Assert.True(await client.HasDownloadableArtifactsAsync(42));
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NestedArtifactFoldersMustContainAnActualFile(bool containsFile)
+    {
+        var calls = 0;
+        using var client = new TeamCityClient("https://example.test", "fake-token", new FakeHandler(req =>
+        {
+            calls++;
+            var path = req.RequestUri!.AbsolutePath;
+            var body = path switch
+            {
+                "/app/rest/builds/id:42/artifacts" =>
+                    """<files><file name="output"><children href="/app/rest/builds/id:42/artifacts/children/output"/></file></files>""",
+                "/app/rest/builds/id:42/artifacts/children/output" => containsFile
+                    ? """<files><file name="app.exe"><content href="/app/rest/builds/id:42/artifacts/content/output/app.exe"/></file></files>"""
+                    : "<files/>",
+                _ => throw new InvalidOperationException("Unexpected artifact request")
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent(body, Encoding.UTF8, "application/xml") };
+        }));
+        Assert.Equal(containsFile, await client.HasDownloadableArtifactsAsync(42));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task ArtifactProbeDoesNotFollowForeignLinks()
+    {
+        var calls = 0;
+        using var client = new TeamCityClient("https://example.test", "fake-token", new FakeHandler(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    <files><file name="other"><children href="https://other.example.test/app/rest/builds/id:42/artifacts/children/other"/></file></files>
+                    """, Encoding.UTF8, "application/xml")
+            };
+        }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.HasDownloadableArtifactsAsync(42));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task ArtifactProbeHonorsCancellationBeforeSendingRequest()
+    {
+        using var client = new TeamCityClient("https://example.test", "fake-token",
+            new FakeHandler(_ => throw new InvalidOperationException("Unexpected request")));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.HasDownloadableArtifactsAsync(42, new CancellationToken(true)));
+    }
+
     [Theory]
     [InlineData("https://other.example.test/app/rest/builds/id:42/artifacts/content/file.zip")]
     [InlineData("/app/rest/builds/id:43/artifacts/content/file.zip")]
