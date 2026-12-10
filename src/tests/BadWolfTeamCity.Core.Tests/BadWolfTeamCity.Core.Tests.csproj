@@ -11,5 +11,6 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <ProjectReference Include="../../BadWolfTeamCity.Core/BadWolfTeamCity.Core.csproj" />
+    <ProjectReference Include="../BadWolfTeamCity.KitBuilder.TestPlugin/BadWolfTeamCity.KitBuilder.TestPlugin.csproj" />
   </ItemGroup>
 </Project>

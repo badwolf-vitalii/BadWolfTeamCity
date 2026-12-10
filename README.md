@@ -43,9 +43,22 @@ Double-click a build, or select it and click **Release** (Alt+R). The dialog dis
 - **Confluence release notes**: the URL of the release notes page.
 - **Kit**: an HTTP(S) URL, absolute Windows drive path or UNC network share path (including equivalent file URLs).
 
-Use **Open** to visit a web link or open a kit folder in Explorer (a kit file is selected in Explorer, not executed). Opening a link does not save it. **Save** atomically persists the entire list of releases for the selected build; **Cancel** discards all changes, including additions and deletions. The configuration name is required, but links are optional. Clearing all links keeps the named release; use **Delete** to remove it explicitly. Switching between releases preserves unsaved edits within the dialog. **Make kit** is hidden in read-only mode. In editor mode the button is visible but disabled; its tooltip explains whether artifact availability is being checked, no downloadable artifacts are available, the check failed or timed out, or kit generation has not yet been implemented. The dialog checks published artifact metadata (including nested folders) asynchronously without blocking release link editing or downloading artifact contents.
+Use **Open** to visit a web link or open a kit folder in Explorer (a kit file is selected in Explorer, not executed). Opening a link does not save it. **Save** atomically persists the entire list of releases for the selected build; **Cancel** discards all changes, including additions and deletions. The configuration name is required, but links are optional. Clearing all links keeps the named release; use **Delete** to remove it explicitly. Switching between releases preserves unsaved edits within the dialog. **Make kit** is hidden in read-only mode. In editor mode it becomes available only when the selected build has downloadable artifacts, a compatible optional kit builder is installed, and a release with a configuration name is selected. Otherwise its tooltip explains why. The dialog checks published artifact metadata (including nested folders) asynchronously without blocking release link editing or downloading artifact contents. See [Optional kit builder](#optional-kit-builder).
 
-Release metadata is stored in SQLite. The default database is `%LOCALAPPDATA%/BadWolfTeamCity/releases.sqlite3`. Each record in `build_releases` is keyed by normalized TeamCity server URL, numeric build ID and a stable release ID. Builds with identical displayed versions and builds on different servers remain independent. All releases are restored when the same build is selected after a refresh or application restart. Existing single-release records from the earlier schema are migrated transactionally and appear as a release named **Default**, which can be renamed; their links are preserved. Back up the database before downgrading to an older application version, which does not understand the new schema. The database stores links in plain text and contains no TeamCity token. Back up or share it only in accordance with your organization's policies. No Jira or Confluence API requests, release changes, uploads or kit creation are performed.
+Release metadata is stored in SQLite. The default database is `%LOCALAPPDATA%/BadWolfTeamCity/releases.sqlite3`. Each record in `build_releases` is keyed by normalized TeamCity server URL, numeric build ID and a stable release ID. Builds with identical displayed versions and builds on different servers remain independent. All releases are restored when the same build is selected after a refresh or application restart. Existing single-release records from the earlier schema are migrated transactionally and appear as a release named **Default**, which can be renamed; their links are preserved. Back up the database before downgrading to an older application version, which does not understand the new schema. The database stores links in plain text and contains no TeamCity token. Back up or share it only in accordance with your organization's policies. The public application does not make Jira or Confluence API requests or upload releases. Kit creation is delegated entirely to an optional locally installed provider.
+
+## Optional kit builder
+
+The public application contains only a versioned plugin contract and a host for the **Make kit** action. It builds and runs without any private repositories, private NuGet feeds or provider DLLs. Packaging rules, destination selection and implementation-specific UI belong to the separate provider.
+
+- Build the provider against `BadWolfTeamCity.Kit.Abstractions.dll` (contract version 1.0.0), targeting .NET 8. The provider assembly must be named `BadWolfTeamCity.KitBuilder.dll` and contain exactly one public, non-abstract `IKitBuilder` implementation with a public parameterless constructor.
+- Reference the public contract from a local checkout or a compiled contract DLL. Do not add a reference to the private provider in the public solution. For dependency resolution, use `<EnableDynamicLoading>true</EnableDynamicLoading>` in the provider project and deploy its dependency files, including its `.deps.json` if generated.
+- Put the provider and its dependencies in `plugins/kit/` relative to `BadWolfTeamCity.exe`, then restart the application. This folder is ignored by Git; do not publish private binaries, source code, packaging rules or internal paths in the public repository.
+- The provider receives the selected build metadata and selected release draft, an artifact service scoped to that build, progress reporting and cancellation. The contract does not expose the access token or the database. Artifact IDs must be obtained from the supplied service; it uses the host's authenticated download implementation. The provider may show its own UI, but must keep the dispatcher responsive, await all work, honor cancellation and own cleanup of partial outputs. No callback should be used after the operation returns.
+- A successful provider returns the resulting absolute kit path or URL. The host puts it in the selected release's **Kit** field; the user must click **Save** to persist it. Returning null, cancelling or failing leaves the previous link unchanged. The public application does not choose the package format or copy the generated kit itself.
+- The provider runs in the application's process with the current user's privileges. Assembly dependency isolation is not a security sandbox. Install only trusted provider binaries from an authorized source. Read-only mode does not load the provider or query artifact availability.
+
+The test-only fixture under `src/tests` verifies the plugin contract without containing any actual kit generation logic.
 
 ## Shared release database
 
@@ -81,9 +94,11 @@ src/
   BadWolfTeamCity.sln
   Directory.Build.props
   BadWolfTeamCity.Core/
+  BadWolfTeamCity.Kit.Abstractions/
   BadWolfTeamCity.Wpf/
   tests/
     BadWolfTeamCity.Core.Tests/
+    BadWolfTeamCity.KitBuilder.TestPlugin/
 ```
 
 ## Build and test
@@ -93,7 +108,7 @@ dotnet build src/BadWolfTeamCity.sln -c Release
 dotnet test src/BadWolfTeamCity.sln -c Release
 ```
 
-The automated tests use fake HTTP responses and temporary SQLite databases and do not require a live TeamCity server or credentials. TeamCity operations are read-only; release links are saved in the selected database. Build triggering, log download and kit generation are future features.
+The automated tests use fake HTTP responses and temporary SQLite databases and do not require a live TeamCity server or credentials. TeamCity operations are read-only; release links are saved in the selected database. Build triggering and log download are future features. Actual kit generation requires a separately supplied provider.
 
 See the [TeamCity REST API documentation](https://www.jetbrains.com/help/teamcity/rest/teamcity-rest-api-documentation.html).
 

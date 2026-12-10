@@ -5,6 +5,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using BadWolfTeamCity.Core;
+using BadWolfTeamCity.Kit.Abstractions;
 
 namespace BadWolfTeamCity.Wpf;
 
@@ -13,6 +14,15 @@ public partial class ReleaseWindow : Window
     private readonly ReleaseStore _store;
     private readonly string _server;
     private readonly long _buildId;
+    private readonly TeamCityBuild _build;
+    // Do not load or inspect the optional provider until an online dialog
+    // has confirmed downloadable artifacts. Restart to replace the DLL.
+    private static readonly Lazy<KitBuilderLoadResult> KitProvider = new(() =>
+        KitBuilderLoader.Load(Path.Combine(AppContext.BaseDirectory, KitBuilderLoader.RelativePluginPath)));
+    private IKitBuilder? _kitBuilder;
+    private string? _kitUnavailableReason;
+    private bool _kitProbeStarted;
+    private CancellationTokenSource? _kitCancellation;
     private readonly TeamCityClient? _artifactClient;
     private readonly IReadOnlyList<BuildRelease> _original;
     private readonly ObservableCollection<DraftRelease> _drafts;
@@ -62,13 +72,15 @@ public partial class ReleaseWindow : Window
         _artifactClient = store.IsReadOnly ? null : artifactClient;
         _server = server;
         _buildId = build.Id;
+        _build = build;
         _original = original;
         _drafts = new ObservableCollection<DraftRelease>(_original.Select(r => new DraftRelease(r)));
 
         InitializeComponent();
-        MakeKitButton.ToolTip = _artifactClient is null
+        _kitUnavailableReason = _artifactClient is null
             ? "Artifact availability cannot be checked without a TeamCity connection."
             : "Checking whether this build has downloadable artifacts...";
+        UpdateMakeKitButton();
         BuildTitle.Text = $"{build.Configuration} — {build.Version}";
         BuildDetails.Text = $"Build number: {build.Number}\nBranch: {build.Branch}   |   ID: {build.Id}";
         if (_store.IsReadOnly)
@@ -99,33 +111,140 @@ public partial class ReleaseWindow : Window
         if (_selected is not null) ConfigurationInput.Focus();
         else ReleaseList.Focus();
 
-        // The dialog stays usable while artifact metadata is checked. Never
-        // contact TeamCity in read-only mode. The action stays disabled until
-        // kit generation is implemented, with a tooltip explaining why.
-        if (_store.IsReadOnly || _artifactClient is null) return;
-
+        // Read-only never probes TeamCity or loads private code.
+        if (_store.IsReadOnly || _artifactClient is null || _kitProbeStarted) return;
+        _kitProbeStarted = true;
         using var probe = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         EventHandler cancelOnClose = (_, _) => probe.Cancel();
         Closed += cancelOnClose;
         try
         {
             var hasArtifacts = await _artifactClient.HasDownloadableArtifactsAsync(_buildId, probe.Token);
-            if (IsVisible)
-                MakeKitButton.ToolTip = probe.IsCancellationRequested
-                    ? "Artifact availability could not be checked in time."
-                    : hasArtifacts
-                        ? "Kit generation will be implemented in a future version."
-                        : "This build has no downloadable artifacts.";
+            if (!IsVisible) return;
+            if (probe.IsCancellationRequested)
+                _kitUnavailableReason = "Artifact availability could not be checked in time.";
+            else if (!hasArtifacts)
+                _kitUnavailableReason = "This build has no downloadable artifacts.";
+            else
+            {
+                var provider = KitProvider.Value;
+                _kitBuilder = provider.Builder;
+                _kitUnavailableReason = provider.UnavailableReason;
+            }
         }
         catch (OperationCanceledException) when (probe.IsCancellationRequested)
         {
-            if (IsVisible) MakeKitButton.ToolTip = "Artifact availability could not be checked in time.";
+            _kitUnavailableReason = "Artifact availability could not be checked in time.";
         }
         catch (Exception ex)
         {
-            if (IsVisible) MakeKitButton.ToolTip = "Could not check artifact availability: " + ex.Message;
+            _kitUnavailableReason = "Could not check artifact availability: " + ex.Message;
         }
-        finally { Closed -= cancelOnClose; }
+        finally
+        {
+            Closed -= cancelOnClose;
+            if (IsVisible) UpdateMakeKitButton();
+        }
+    }
+
+    private void UpdateMakeKitButton()
+    {
+        if (_store.IsReadOnly)
+        {
+            MakeKitButton.Visibility = Visibility.Collapsed;
+            MakeKitButton.IsEnabled = false;
+            return;
+        }
+
+        var reason = _kitCancellation is not null ? "Kit preparation is in progress."
+            : _saving ? "Release changes are being saved."
+            : _kitUnavailableReason
+                ?? (_kitBuilder is null ? "The optional kit builder is not available."
+                    : _selected is null ? "Select a release first."
+                    : string.IsNullOrWhiteSpace(_selected.Configuration) ? "Enter the release configuration first."
+                    : null);
+        MakeKitButton.IsEnabled = reason is null;
+        MakeKitButton.ToolTip = reason ?? "Prepare the kit for the selected release.";
+    }
+
+    private async void MakeKit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_store.IsReadOnly || _saving || _kitCancellation is not null ||
+            _kitUnavailableReason is not null || _selected is not { } selected ||
+            _kitBuilder is not { } builder || _artifactClient is not { } client) return;
+
+        BuildRelease release;
+        try { release = selected.ToRecord().Normalize(); }
+        catch (ArgumentException ex) { ShowError(ex.Message); return; }
+
+        using var operation = new CancellationTokenSource();
+        _kitCancellation = operation;
+        ReleaseEditor.IsEnabled = false;
+        ReleaseActions.IsEnabled = false;
+        ErrorText.Visibility = Visibility.Collapsed;
+        KitProgressPanel.Visibility = Visibility.Visible;
+        KitProgressText.Text = "Preparing kit...";
+        CancelKitButton.IsEnabled = true;
+        UpdateMakeKitButton();
+
+        var progress = new Progress<string>(message =>
+        {
+            if (ReferenceEquals(_kitCancellation, operation))
+                KitProgressText.Text = string.IsNullOrWhiteSpace(message) ? "Preparing kit..." : message;
+        });
+
+        try
+        {
+            var context = new KitBuildContext(
+                new KitBuildInfo(_server, _build.Id, _build.ConfigurationId, _build.Configuration,
+                    _build.Version, _build.Number, _build.Branch, _build.Revision, _build.Status, _build.State),
+                new KitReleaseInfo(release.Id, release.Configuration, release.Links.JiraRelease,
+                    release.Links.ConfluenceReleaseNotes, release.Links.Kit),
+                new KitArtifactSource(client, _buildId, operation.Token));
+
+            // Run on the dispatcher so a provider may show its own UI, but it
+            // must use asynchronous I/O and offload blocking or CPU-heavy work.
+            var result = await builder.BuildAsync(context, progress, operation.Token);
+            operation.Token.ThrowIfCancellationRequested();
+            if (result is null)
+            {
+                ActionHint.Text = "Kit preparation cancelled. No release changes saved.";
+                return;
+            }
+
+            var location = new ReleaseLinks(Kit: result.KitLocation).Normalize().Kit;
+            if (location.Length == 0) throw new InvalidOperationException("The kit builder returned an empty location.");
+            selected.Kit = location;
+            KitInput.Text = location;
+            UpdateOpenButtons();
+            ActionHint.Text = "Kit prepared. Click Save to store its link.";
+        }
+        catch (OperationCanceledException) when (operation.IsCancellationRequested)
+        {
+            ActionHint.Text = "Kit preparation cancelled. No release changes saved.";
+        }
+        catch (Exception ex) { ShowError("Could not prepare kit: " + ex.Message); }
+        finally
+        {
+            // End the artifact service's lifetime even if a provider retained it.
+            try { operation.Cancel(); } catch (AggregateException) { }
+            _kitCancellation = null;
+            KitProgressPanel.Visibility = Visibility.Collapsed;
+            ReleaseEditor.IsEnabled = true;
+            ReleaseActions.IsEnabled = true;
+            UpdateMakeKitButton();
+        }
+    }
+
+    private void CancelKit_Click(object sender, RoutedEventArgs e) => RequestKitCancellation();
+
+    private void RequestKitCancellation()
+    {
+        if (_kitCancellation is not { } operation) return;
+        CancelKitButton.IsEnabled = false;
+        KitProgressText.Text = "Cancelling kit preparation...";
+        try { operation.Cancel(); }
+        catch (AggregateException ex) { ShowError("Could not cancel kit preparation: " + ex.GetBaseException().Message); }
     }
 
     private void Release_Changed(object sender, SelectionChangedEventArgs e)
@@ -151,11 +270,12 @@ public partial class ReleaseWindow : Window
         finally { _updatingEditor = false; }
         ErrorText.Visibility = Visibility.Collapsed;
         UpdateOpenButtons();
+        UpdateMakeKitButton();
     }
 
     private void Add_Click(object sender, RoutedEventArgs e)
     {
-        if (_store.IsReadOnly) return;
+        if (_store.IsReadOnly || _kitCancellation is not null || _saving) return;
         var draft = new DraftRelease(new BuildRelease(Guid.NewGuid(), "", new ReleaseLinks()));
         _drafts.Add(draft);
         ReleaseList.SelectedItem = draft;
@@ -165,7 +285,7 @@ public partial class ReleaseWindow : Window
 
     private void Delete_Click(object sender, RoutedEventArgs e)
     {
-        if (_store.IsReadOnly || _selected is not { } selected) return;
+        if (_store.IsReadOnly || _kitCancellation is not null || _saving || _selected is not { } selected) return;
         if (MessageBox.Show(this, $"Remove release '{selected.DisplayName}' from this build? Changes are applied only after Save.",
                 "Delete release", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
             return;
@@ -184,6 +304,7 @@ public partial class ReleaseWindow : Window
         _selected.Kit = KitInput.Text;
         ErrorText.Visibility = Visibility.Collapsed;
         UpdateOpenButtons();
+        UpdateMakeKitButton();
     }
 
     private void UpdateOpenButtons()
@@ -203,7 +324,7 @@ public partial class ReleaseWindow : Window
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (_saving || _store.IsReadOnly) return;
+        if (_saving || _kitCancellation is not null || _store.IsReadOnly) return;
         var records = new List<BuildRelease>(_drafts.Count);
         foreach (var draft in _drafts)
         {
@@ -236,6 +357,7 @@ public partial class ReleaseWindow : Window
             ReleaseEditor.IsEnabled = true;
             ReleaseActions.IsEnabled = true;
             SaveProgress.Visibility = Visibility.Collapsed;
+            UpdateMakeKitButton();
         }
         if (saved) DialogResult = true;
     }
@@ -244,6 +366,11 @@ public partial class ReleaseWindow : Window
     {
         // Do not close the editor while a database transaction is in progress.
         if (_saving) e.Cancel = true;
+        if (_kitCancellation is not null)
+        {
+            e.Cancel = true;
+            RequestKitCancellation();
+        }
     }
 
     private void OpenJira_Click(object sender, RoutedEventArgs e) => OpenLink(JiraInput.Text);

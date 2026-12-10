@@ -19,3 +19,6 @@ settings.json
 settings.json.*.tmp
 teamcity-credential.json
 teamcity-credential.json.*.tmp
+
+# Optional private kit builder deployment; never commit provider binaries or configuration.
+**/plugins/kit/
