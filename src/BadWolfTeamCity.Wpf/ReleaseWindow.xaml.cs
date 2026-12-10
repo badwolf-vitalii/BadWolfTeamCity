@@ -77,6 +77,7 @@ public partial class ReleaseWindow : Window
             KitInput.IsReadOnly = true;
             SaveButton.IsDefault = false;
             SaveButton.Visibility = Visibility.Collapsed;
+            MakeKitButton.Visibility = Visibility.Collapsed;
             CloseButton.Content = "Close";
             CloseButton.IsDefault = true;
             ActionHint.Text = "Read-only database";
