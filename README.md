@@ -40,7 +40,7 @@ Release metadata is stored in SQLite. The default database is `%LOCALAPPDATA%/Ba
 
 ## Shared release database
 
-Use **Database...** in the header or F10, even before connecting to TeamCity. Select **Use custom database**, enter an absolute database file path or use **Browse...**, and click **Save**. Both local paths and UNC network paths are supported. The default location creates a database automatically if needed. A custom location must point to an existing BadWolfTeamCity database; the app never silently creates a replacement or falls back to the local database if the custom file becomes unavailable. Saving database settings does not require reconnecting to TeamCity and reloads release metadata for the currently displayed builds.
+Use **Database...** in the header or F10, even before connecting to TeamCity. Select **Use custom database**, enter an absolute database file path or use **Browse...**, and click **Save**. Both local paths and UNC network paths are supported. The default location creates a database automatically if needed in editable mode. A custom location must point to an existing BadWolfTeamCity database; the app never silently creates a replacement or falls back to the local database if the custom file becomes unavailable. Saving database settings does not require reconnecting to TeamCity and reloads release metadata for the currently displayed builds.
 
 To share an existing database:
 
@@ -48,6 +48,8 @@ To share an existing database:
 2. Copy the default release database to a stable, access-controlled network share, for example `\\files.example.test\Shared\releases.sqlite3`.
 3. Configure that same database path in each colleague's BadWolfTeamCity settings. Each person keeps their own TeamCity token and other local settings.
 4. Give intended editors read/write permissions on the database file and permission to create/delete SQLite journal files in its containing directory. Press F5 to see colleagues' latest saved release changes.
+
+Enable **Read-only (view releases without editing)** in the Database dialog for a viewer. The selected mode is saved in local settings and indicated in the main window header. Read-only clients can browse releases, copy links and open them, but cannot add, modify, delete or save releases. The SQLite connection is opened in read-only mode; the application does not create, migrate or write to the database in this mode. An editor must initialize or migrate the database first. For enforced access restrictions, give viewers read-only share and filesystem permissions as well: the local setting is not an authorization boundary and can be changed by the user.
 
 Switching locations does not copy, merge or delete database files. Release edits remain transactional, and saving an outdated editor snapshot is rejected to avoid overwriting someone else's changes. A shared database uses rollback journaling (DELETE mode, FULL synchronous); WAL databases are rejected. SQLite relies on the filesystem's locking and flush guarantees. Sharing a SQLite file across computers is not equivalent to a client/server database and can cause corruption on unreliable network filesystems. Use a properly managed SMB share, avoid offline-file synchronization and cloud-synced folders, and arrange regular consistent backups. Do not copy/replace the live database while clients are using it. For sustained concurrent editing, prefer a client/server database instead. See [SQLite's network filesystem caveats](https://www.sqlite.org/useovernet.html).
 

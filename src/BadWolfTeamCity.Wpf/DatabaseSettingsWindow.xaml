@@ -25,7 +25,10 @@
                    IsEnabled="{Binding IsChecked, ElementName=UseCustomPath}"/>
         </DockPanel>
         <TextBlock Text="Select an existing release database on a local disk or network share. Each colleague can use the same UNC path. Switching does not copy or merge files."
-                   Style="{StaticResource HintStyle}" Margin="0,8,0,0"/>
+                   Style="{StaticResource HintStyle}" Margin="0,8,0,12"/>
+        <CheckBox x:Name="ReadOnlyMode" Content="Read-only (view releases without editing)" Margin="0,0,0,4"/>
+        <TextBlock Text="Read-only mode requires an existing, initialized database. No releases can be added, changed or deleted."
+                   Style="{StaticResource HintStyle}"/>
       </StackPanel>
     </Border>
     <StackPanel Grid.Row="1">

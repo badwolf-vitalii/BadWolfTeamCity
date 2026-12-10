@@ -26,7 +26,8 @@ public partial class MainWindow : Window
     private ObservableCollection<TeamCityBuild>? _buildRows;
     private bool _releaseCountsAvailable;
     private string? _releaseWarning;
-    private ReleaseStore CreateReleaseStore() => SettingsStore.CreateReleaseStore(_settings.ReleaseDatabasePath);
+    private ReleaseStore CreateReleaseStore() => SettingsStore.CreateReleaseStore(
+        _settings.ReleaseDatabasePath, _settings.ReleaseDatabaseReadOnly);
     private TrayController? _tray;
     private WindowState _restoreState = WindowState.Normal;
     private static readonly BuildConfiguration AllConfigurations = new("", "All configurations");
@@ -54,6 +55,7 @@ public partial class MainWindow : Window
             ? _settings.HistorySize : 100;
         _ready = true;
         ApplyTheme();
+        UpdateDatabaseLabel();
         try
         {
             _tray = new TrayController(Dispatcher, RestoreFromTray, Close);
@@ -274,18 +276,30 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateDatabaseLabel()
+    {
+        DatabaseButton.Content = _settings.ReleaseDatabaseReadOnly ? "Database (read-only)" : "Database...";
+        DatabaseButton.ToolTip = "Release database settings (F10)\n" +
+            (_settings.ReleaseDatabasePath ?? SettingsStore.DefaultReleaseDatabasePath);
+    }
+
     private async void Database_Click(object sender, RoutedEventArgs e) => await ConfigureDatabaseAsync();
 
     private async Task ConfigureDatabaseAsync()
     {
         if (!_ready || _busy || _closed) return;
-        var dialog = new DatabaseSettingsWindow(_settings.ReleaseDatabasePath) { Owner = this };
+        var dialog = new DatabaseSettingsWindow(_settings.ReleaseDatabasePath, _settings.ReleaseDatabaseReadOnly) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         try
         {
-            var updated = _settings with { ReleaseDatabasePath = dialog.ConfiguredPath };
+            var updated = _settings with
+            {
+                ReleaseDatabasePath = dialog.ConfiguredPath,
+                ReleaseDatabaseReadOnly = dialog.ConfiguredReadOnly
+            };
             SettingsStore.Save(updated);
             _settings = updated;
+            UpdateDatabaseLabel();
         }
         catch (Exception ex)
         {
@@ -488,7 +502,8 @@ public partial class MainWindow : Window
                 ConfigurationId = (Configurations.SelectedItem as BuildConfiguration)?.Id,
                 HistorySize = HistorySize.SelectedItem is int count ? count : 100,
                 DarkTheme = _settings.DarkTheme,
-                ReleaseDatabasePath = _settings.ReleaseDatabasePath
+                ReleaseDatabasePath = _settings.ReleaseDatabasePath,
+                ReleaseDatabaseReadOnly = _settings.ReleaseDatabaseReadOnly
             };
             SettingsStore.Save(settings);
             _settings = settings;

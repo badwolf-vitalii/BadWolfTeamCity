@@ -8,13 +8,15 @@ public partial class DatabaseSettingsWindow : Window
 {
     private bool _validating;
     public string? ConfiguredPath { get; private set; }
+    public bool ConfiguredReadOnly { get; private set; }
 
-    public DatabaseSettingsWindow(string? configuredPath)
+    public DatabaseSettingsWindow(string? configuredPath, bool readOnly)
     {
         InitializeComponent();
         DefaultPath.Text = SettingsStore.DefaultReleaseDatabasePath;
         PathInput.Text = configuredPath ?? DefaultPath.Text;
         UseCustomPath.IsChecked = configuredPath is not null;
+        ReadOnlyMode.IsChecked = readOnly;
     }
 
     private void Browse_Click(object sender, RoutedEventArgs e)
@@ -41,9 +43,11 @@ public partial class DatabaseSettingsWindow : Window
         try
         {
             var configured = UseCustomPath.IsChecked == true ? PathInput.Text.Trim() : null;
-            var store = SettingsStore.CreateReleaseStore(configured);
+            var readOnly = ReadOnlyMode.IsChecked == true;
+            var store = SettingsStore.CreateReleaseStore(configured, readOnly);
             await Task.Run(store.Initialize);
             ConfiguredPath = configured is null ? null : store.DatabasePath;
+            ConfiguredReadOnly = readOnly;
             success = true;
         }
         catch (Exception ex)

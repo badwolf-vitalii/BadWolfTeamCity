@@ -37,7 +37,7 @@
                    AutomationProperties.Name="Releases for the selected build"
                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
           <UniformGrid Grid.Row="2" Columns="2" Margin="0,8,0,0">
-            <Button Content="_Add" Click="Add_Click" Margin="0,0,4,0"/>
+            <Button x:Name="AddButton" Content="_Add" Click="Add_Click" Margin="0,0,4,0"/>
             <Button x:Name="DeleteButton" Content="_Delete" Click="Delete_Click"
                     Style="{StaticResource DangerButtonStyle}" IsEnabled="False"/>
           </UniformGrid>
@@ -89,10 +89,10 @@
       <Button DockPanel.Dock="Left" Content="Make kit" IsEnabled="False" Margin="0"
               ToolTipService.ShowOnDisabled="True" ToolTip="Kit generation will be implemented in a future version."/>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-        <Button Content="_Save" Style="{StaticResource PrimaryButtonStyle}" Click="Save_Click" IsDefault="True"/>
-        <Button Content="Cancel" IsCancel="True"/>
+        <Button x:Name="SaveButton" Content="_Save" Style="{StaticResource PrimaryButtonStyle}" Click="Save_Click" IsDefault="True"/>
+        <Button x:Name="CloseButton" Content="Cancel" IsCancel="True"/>
       </StackPanel>
-      <TextBlock Text="Save applies all release changes." Style="{StaticResource HintStyle}"
+      <TextBlock x:Name="ActionHint" Text="Save applies all release changes." Style="{StaticResource HintStyle}"
                  VerticalAlignment="Center" HorizontalAlignment="Center" Margin="8,0"/>
     </DockPanel>
   </Grid>

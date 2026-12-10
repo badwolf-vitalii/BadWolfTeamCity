@@ -10,21 +10,23 @@ public sealed class ReleaseStore
     private readonly bool _createIfMissing;
 
     public string DatabasePath => _databasePath;
+    public bool IsReadOnly { get; }
 
-    public ReleaseStore(string databasePath, bool createIfMissing = true)
+    public ReleaseStore(string databasePath, bool createIfMissing = true, bool readOnly = false)
     {
         _databasePath = Path.GetFullPath(databasePath);
-        _createIfMissing = createIfMissing;
+        IsReadOnly = readOnly;
+        _createIfMissing = createIfMissing && !readOnly;
     }
 
     /// <summary>A custom database must already exist; only the default may be created automatically.</summary>
-    public static ReleaseStore ForLocation(string defaultPath, string? configuredPath)
+    public static ReleaseStore ForLocation(string defaultPath, string? configuredPath, bool readOnly = false)
     {
-        if (configuredPath is null) return new ReleaseStore(defaultPath);
+        if (configuredPath is null) return new ReleaseStore(defaultPath, readOnly: readOnly);
         var path = configuredPath.Trim();
         if (!Path.IsPathFullyQualified(path) || string.IsNullOrEmpty(Path.GetFileName(path)))
             throw new ArgumentException("Enter an absolute path to the release database file.");
-        return new ReleaseStore(path, createIfMissing: false);
+        return new ReleaseStore(path, createIfMissing: false, readOnly: readOnly);
     }
 
     public void Initialize()
@@ -61,7 +63,8 @@ public sealed class ReleaseStore
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = _databasePath,
-            Mode = _createIfMissing ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadWrite,
+            Mode = IsReadOnly ? SqliteOpenMode.ReadOnly :
+                _createIfMissing ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadWrite,
             Pooling = false,
             DefaultTimeout = 5
         }.ToString());
@@ -75,12 +78,14 @@ public sealed class ReleaseStore
                 pragma.CommandText = "PRAGMA journal_mode;";
                 if (!string.Equals(pragma.ExecuteScalar() as string, "delete", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The release database must use DELETE journal mode. Convert it offline before sharing.");
-                pragma.CommandText = "PRAGMA synchronous=FULL;";
+                pragma.CommandText = IsReadOnly ? "PRAGMA query_only=ON;" : "PRAGMA synchronous=FULL;";
                 pragma.ExecuteNonQuery();
             }
 
             var schema = GetSchema(connection);
             if (schema.Current && !schema.Legacy) return connection;
+            if (IsReadOnly && schema.Legacy)
+                throw new InvalidOperationException("The release database must be migrated by an editor before opening it read-only.");
             if (!_createIfMissing && !schema.Current && !schema.Legacy)
                 throw new InvalidDataException("This file is not a BadWolfTeamCity release database.");
 
@@ -203,6 +208,7 @@ public sealed class ReleaseStore
     public void Save(string server, long buildId, IReadOnlyList<BuildRelease> releases,
         IReadOnlyList<BuildRelease>? original = null)
     {
+        if (IsReadOnly) throw new InvalidOperationException("The release database is read-only.");
         ArgumentNullException.ThrowIfNull(releases);
         var normalizedServer = NormalizeKey(server, buildId);
         var normalized = releases.Select(r => r.Normalize()).ToArray();

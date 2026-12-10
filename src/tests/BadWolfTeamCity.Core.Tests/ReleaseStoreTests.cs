@@ -15,6 +15,75 @@ public sealed class ReleaseStoreTests : IDisposable
         new(Guid.NewGuid(), configuration, links ?? new ReleaseLinks());
 
     [Fact]
+    public void ReadOnlyStoreReadsReleasesAndCountsButRejectsAllSaves()
+    {
+        var first = Release("A", new("https://example.test/release"));
+        var second = Release("B");
+        Store.Save(Server, 42, [first, second]);
+        var before = File.ReadAllBytes(Database);
+        var reader = ReleaseStore.ForLocation(Database, Database, readOnly: true);
+        Assert.True(reader.IsReadOnly);
+        reader.Initialize();
+        Assert.Equal(new[] { first, second }, reader.Load(Server, 42).ToArray());
+        Assert.Equal(2, reader.GetReleaseCounts(Server)[42]);
+        Assert.Throws<InvalidOperationException>(() => reader.Save(Server, 42, [first]));
+        Assert.Throws<InvalidOperationException>(() => reader.Save(Server, 42, []));
+        Assert.Throws<InvalidOperationException>(() => reader.Save(Server, 43, [second]));
+        Assert.Equal(before, File.ReadAllBytes(Database));
+        Assert.Single(_directory.GetFiles());
+    }
+
+    [Fact]
+    public void ReadOnlyStoreSeesChangesCommittedByAnotherConnection()
+    {
+        Store.Initialize();
+        var reader = ReleaseStore.ForLocation(Database, Database, readOnly: true);
+        Assert.Empty(reader.Load(Server, 42));
+        var release = Release("New");
+        Store.Save(Server, 42, [release]);
+        Assert.Equal(release, Assert.Single(reader.Load(Server, 42)));
+        Assert.Equal(1, reader.GetReleaseCounts(Server)[42]);
+    }
+
+    [Fact]
+    public void ReadOnlyModeNeverCreatesEvenTheDefaultDatabase()
+    {
+        var reader = ReleaseStore.ForLocation(Database, null, readOnly: true);
+        Assert.Throws<SqliteException>(() => reader.Initialize());
+        Assert.Throws<InvalidOperationException>(() => reader.Save(Server, 42, [Release("A")]));
+        Assert.False(File.Exists(Database));
+    }
+
+    [Fact]
+    public void ReadOnlyModeDoesNotMigrateLegacyDatabase()
+    {
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Database, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE release_links (
+                    server_url TEXT NOT NULL, build_id INTEGER NOT NULL,
+                    jira_release TEXT NOT NULL, confluence_release_notes TEXT NOT NULL,
+                    kit TEXT NOT NULL, updated_utc TEXT NOT NULL,
+                    PRIMARY KEY (server_url, build_id)
+                );
+                INSERT INTO release_links VALUES
+                    ('https://example.test/ci/', 42, 'https://example.test/jira', '', '', '2026-01-01');
+                """;
+            command.ExecuteNonQuery();
+        }
+        var before = File.ReadAllBytes(Database);
+        var reader = ReleaseStore.ForLocation(Database, Database, readOnly: true);
+        var error = Assert.Throws<InvalidOperationException>(() => reader.Initialize());
+        Assert.Contains("migrated by an editor", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(Database));
+        Store.Initialize();
+        Assert.Equal("Default", Assert.Single(reader.Load(Server, 42)).Configuration);
+    }
+
+    [Fact]
     public void DefaultDatabaseIsCreatedButConfiguredLocationMustExist()
     {
         var missing = Path.Combine(_directory.FullName, "missing", "shared.sqlite3");

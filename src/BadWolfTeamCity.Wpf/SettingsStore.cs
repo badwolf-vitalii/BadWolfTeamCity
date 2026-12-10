@@ -15,6 +15,7 @@ internal sealed record ClientSettings
     public int HistorySize { get; init; } = 100;
     public bool DarkTheme { get; init; }
     public string? ReleaseDatabasePath { get; init; }
+    public bool ReleaseDatabaseReadOnly { get; init; }
 }
 
 internal static class SettingsStore
@@ -26,8 +27,8 @@ internal static class SettingsStore
 
     public static string DefaultReleaseDatabasePath => Path.Combine(SettingsDirectory, "releases.sqlite3");
 
-    public static ReleaseStore CreateReleaseStore(string? configuredPath) =>
-        ReleaseStore.ForLocation(DefaultReleaseDatabasePath, configuredPath);
+    public static ReleaseStore CreateReleaseStore(string? configuredPath, bool readOnly) =>
+        ReleaseStore.ForLocation(DefaultReleaseDatabasePath, configuredPath, readOnly);
 
     public static ClientSettings Load() => File.Exists(FilePath)
         ? JsonSerializer.Deserialize<ClientSettings>(File.ReadAllText(FilePath)) ?? new()

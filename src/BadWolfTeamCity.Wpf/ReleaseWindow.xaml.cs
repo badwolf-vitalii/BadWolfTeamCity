@@ -66,6 +66,22 @@ public partial class ReleaseWindow : Window
         InitializeComponent();
         BuildTitle.Text = $"{build.Configuration} — {build.Version}";
         BuildDetails.Text = $"Build number: {build.Number}\nBranch: {build.Branch}   |   ID: {build.Id}";
+        if (_store.IsReadOnly)
+        {
+            Title = "Release — Read-only";
+            AddButton.IsEnabled = false;
+            DeleteButton.IsEnabled = false;
+            ConfigurationInput.IsReadOnly = true;
+            JiraInput.IsReadOnly = true;
+            NotesInput.IsReadOnly = true;
+            KitInput.IsReadOnly = true;
+            SaveButton.IsDefault = false;
+            SaveButton.Visibility = Visibility.Collapsed;
+            CloseButton.Content = "Close";
+            CloseButton.IsDefault = true;
+            ActionHint.Text = "Read-only database";
+            EmptyHint.Text = "No releases available for this build.";
+        }
         _ready = true;
         ReleaseList.ItemsSource = _drafts;
         if (_drafts.Count > 0) ReleaseList.SelectedIndex = 0;
@@ -92,7 +108,7 @@ public partial class ReleaseWindow : Window
             _selected = release;
             EditorPanel.Visibility = release is null ? Visibility.Collapsed : Visibility.Visible;
             EmptyHint.Visibility = release is null ? Visibility.Visible : Visibility.Collapsed;
-            DeleteButton.IsEnabled = release is not null;
+            DeleteButton.IsEnabled = !_store.IsReadOnly && release is not null;
             ConfigurationInput.Text = release?.Configuration ?? "";
             JiraInput.Text = release?.Jira ?? "";
             NotesInput.Text = release?.Notes ?? "";
@@ -105,6 +121,7 @@ public partial class ReleaseWindow : Window
 
     private void Add_Click(object sender, RoutedEventArgs e)
     {
+        if (_store.IsReadOnly) return;
         var draft = new DraftRelease(new BuildRelease(Guid.NewGuid(), "", new ReleaseLinks()));
         _drafts.Add(draft);
         ReleaseList.SelectedItem = draft;
@@ -114,7 +131,7 @@ public partial class ReleaseWindow : Window
 
     private void Delete_Click(object sender, RoutedEventArgs e)
     {
-        if (_selected is not { } selected) return;
+        if (_store.IsReadOnly || _selected is not { } selected) return;
         if (MessageBox.Show(this, $"Remove release '{selected.DisplayName}' from this build? Changes are applied only after Save.",
                 "Delete release", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
             return;
@@ -126,7 +143,7 @@ public partial class ReleaseWindow : Window
 
     private void Link_Changed(object sender, TextChangedEventArgs e)
     {
-        if (!_ready || _updatingEditor || _selected is null) return;
+        if (!_ready || _updatingEditor || _store.IsReadOnly || _selected is null) return;
         _selected.Configuration = ConfigurationInput.Text;
         _selected.Jira = JiraInput.Text;
         _selected.Notes = NotesInput.Text;
@@ -152,7 +169,7 @@ public partial class ReleaseWindow : Window
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (_saving) return;
+        if (_saving || _store.IsReadOnly) return;
         var records = new List<BuildRelease>(_drafts.Count);
         foreach (var draft in _drafts)
         {
