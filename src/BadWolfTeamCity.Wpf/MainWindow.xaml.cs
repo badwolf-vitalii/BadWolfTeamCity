@@ -26,6 +26,11 @@ public partial class MainWindow : Window
     private ObservableCollection<TeamCityBuild>? _buildRows;
     private bool _releaseCountsAvailable;
     private string? _releaseWarning;
+    private bool _startupLoaded;
+    private string? _offlineServer;
+    private IReadOnlyList<CachedProject> _cachedProjects = [];
+    private bool IsOffline => _settings.ReleaseDatabaseReadOnly;
+    private string? ActiveServer => IsOffline ? _offlineServer : _client?.Server.AbsoluteUri;
     private ReleaseStore CreateReleaseStore() => SettingsStore.CreateReleaseStore(
         _settings.ReleaseDatabasePath, _settings.ReleaseDatabaseReadOnly);
     private TrayController? _tray;
@@ -46,7 +51,7 @@ public partial class MainWindow : Window
             ServerInput.Text = _settings.Server;
             try
             {
-                var token = SettingsStore.LoadToken(_settings.Server);
+                var token = IsOffline ? null : SettingsStore.LoadToken(_settings.Server);
                 if (!string.IsNullOrEmpty(token))
                 {
                     TokenInput.Password = token;
@@ -64,6 +69,7 @@ public partial class MainWindow : Window
         _ready = true;
         ApplyTheme();
         UpdateDatabaseLabel();
+        ApplyAccessMode();
         try
         {
             _tray = new TrayController(Dispatcher, RestoreFromTray, Close);
@@ -72,6 +78,31 @@ public partial class MainWindow : Window
         {
             StatusText.Text = "Tray unavailable: " + ex.Message;
         }
+    }
+
+    private async void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_startupLoaded) return;
+        _startupLoaded = true;
+        if (IsOffline) await RefreshAsync();
+    }
+
+    private void ApplyAccessMode()
+    {
+        ConnectionToggle.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
+        OpenButton.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
+        ArtifactsButton.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
+        if (IsOffline)
+        {
+            SetConnectionExpanded(false);
+            ServerVersion.Text = "Offline / read-only";
+        }
+        else
+        {
+            SetConnectionExpanded(_client is null);
+            if (_client is null) ServerVersion.Text = "Not connected";
+        }
+        UpdateButtons();
     }
 
     private void ApplyTheme()
@@ -90,7 +121,7 @@ public partial class MainWindow : Window
 
     private void SetConnectionExpanded(bool expanded)
     {
-        ConnectionPanel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionPanel.Visibility = expanded && !IsOffline ? Visibility.Visible : Visibility.Collapsed;
         ConnectionToggle.Content = expanded ? "Hide connection" : "Connection...";
     }
 
@@ -154,7 +185,7 @@ public partial class MainWindow : Window
             if (!_closed)
             {
                 ConnectionControls.IsEnabled = true;
-                SelectionControls.IsEnabled = _client is not null;
+                SelectionControls.IsEnabled = IsOffline || _client is not null;
                 BusyIndicator.Visibility = Visibility.Collapsed;
                 if (_settingsWarning is not null) StatusText.Text += " | " + _settingsWarning;
                 UpdateButtons();
@@ -169,7 +200,7 @@ public partial class MainWindow : Window
 
     private void InvalidateConnection(bool clearToken)
     {
-        if (!_ready || _busy || _closed) return;
+        if (!_ready || _busy || _closed || IsOffline) return;
         _ready = false;
         try
         {
@@ -194,7 +225,7 @@ public partial class MainWindow : Window
 
     private async void Connect_Click(object sender, RoutedEventArgs e) => await ConnectAsync();
 
-    private Task ConnectAsync() => RunAsync("Connecting to TeamCity...", async ct =>
+    private Task ConnectAsync() => IsOffline ? RefreshAsync() : RunAsync("Connecting to TeamCity...", async ct =>
     {
         SetConnectionExpanded(true);
         ClearBuilds();
@@ -233,9 +264,16 @@ public partial class MainWindow : Window
     {
         ClearBuilds();
         Configurations.ItemsSource = null;
-        if (_client is null || Projects.SelectedItem is not TeamCityProject project) return;
-        var configurations = await _client.GetConfigurationsAsync(project.Id, ct);
-        ct.ThrowIfCancellationRequested();
+        if (Projects.SelectedItem is not TeamCityProject project) return;
+        IReadOnlyList<BuildConfiguration> configurations;
+        if (IsOffline)
+            configurations = _cachedProjects.FirstOrDefault(p => p.Project.Id == project.Id)?.Configurations ?? [];
+        else
+        {
+            if (_client is null) return;
+            configurations = await _client.GetConfigurationsAsync(project.Id, ct);
+            ct.ThrowIfCancellationRequested();
+        }
         var options = new[] { AllConfigurations }.Concat(configurations).ToArray();
         Configurations.ItemsSource = options;
         Configurations.SelectedItem = options.FirstOrDefault(c => c.Id == preferred) ?? AllConfigurations;
@@ -245,15 +283,38 @@ public partial class MainWindow : Window
     private async Task LoadBuildsAsync(CancellationToken ct)
     {
         ClearBuilds();
-        if (_client is null || Projects.SelectedItem is not TeamCityProject project) return;
+        if (ActiveServer is not { } server || Projects.SelectedItem is not TeamCityProject project) return;
         var config = Configurations.SelectedItem as BuildConfiguration;
-        var server = _client.Server.AbsoluteUri;
-        var rows = await _client.GetBuildsAsync(project.Id,
-            string.IsNullOrEmpty(config?.Id) ? null : config.Id,
-            HistorySize.SelectedItem is int size ? size : 100, ct);
-        ct.ThrowIfCancellationRequested();
+        var configurationId = string.IsNullOrEmpty(config?.Id) ? null : config.Id;
+        var size = HistorySize.SelectedItem is int count ? count : 100;
+        IReadOnlyList<TeamCityBuild> rows;
+        string? publicationWarning = null;
+        if (IsOffline)
+        {
+            var catalog = new BuildCatalogStore(CreateReleaseStore());
+            rows = await Task.Run(() => catalog.GetBuilds(server, project.Id, configurationId, size), ct);
+            ct.ThrowIfCancellationRequested();
+        }
+        else
+        {
+            if (_client is null) return;
+            rows = await _client.GetBuildsAsync(project.Id, configurationId, size, ct);
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var catalog = new BuildCatalogStore(CreateReleaseStore());
+                var configurations = Configurations.ItemsSource.Cast<BuildConfiguration>()
+                    .Where(c => c.Id.Length != 0).ToArray();
+                await Task.Run(() => catalog.Publish(server, project, configurations, rows), ct);
+                ct.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { publicationWarning = "Could not publish build metadata: " + ex.Message; }
+        }
 
         var counts = await ReadReleaseCountsAsync(server, ct);
+        if (publicationWarning is not null)
+            _releaseWarning = _releaseWarning is null ? publicationWarning : _releaseWarning + " | " + publicationWarning;
 
         _buildRows = new ObservableCollection<TeamCityBuild>(rows.Select(build =>
             build with { ReleaseCount = counts is null ? null : counts.GetValueOrDefault(build.Id) }));
@@ -261,6 +322,51 @@ public partial class MainWindow : Window
         _view = CollectionViewSource.GetDefaultView(_buildRows);
         _view.Filter = MatchesFilter;
         ShowCount();
+    }
+
+    private async Task LoadOfflineCatalogAsync(CancellationToken ct)
+    {
+        var preferredProject = (Projects.SelectedItem as TeamCityProject)?.Id ?? _settings.ProjectId;
+        var preferredConfiguration = (Configurations.SelectedItem as BuildConfiguration)?.Id ?? _settings.ConfigurationId;
+        ClearBuilds();
+        Projects.ItemsSource = null;
+        Configurations.ItemsSource = null;
+        _cachedProjects = [];
+        _offlineServer = null;
+
+        var catalog = new BuildCatalogStore(CreateReleaseStore());
+        var server = _settings.Server;
+        if (string.IsNullOrWhiteSpace(server))
+        {
+            var servers = await Task.Run(catalog.GetServers, ct);
+            ct.ThrowIfCancellationRequested();
+            if (servers.Count == 0)
+            {
+                StatusText.Text = "No published projects. An editor must connect to TeamCity and load a project first.";
+                return;
+            }
+            if (servers.Count != 1)
+            {
+                StatusText.Text = "Several TeamCity servers are cached. Specify Server in settings.json.";
+                return;
+            }
+            server = servers[0];
+        }
+        server = TeamCityClient.NormalizeServer(server).AbsoluteUri;
+        var projects = await Task.Run(() => catalog.GetProjects(server), ct);
+        ct.ThrowIfCancellationRequested();
+        _offlineServer = server;
+        _cachedProjects = projects;
+        var options = projects.Select(p => p.Project).ToArray();
+        Projects.ItemsSource = options;
+        Projects.SelectedItem = options.FirstOrDefault(p => p.Id == preferredProject) ?? options.FirstOrDefault();
+        if (options.Length == 0)
+        {
+            StatusText.Text = "No published projects for this server. An editor must load a project first.";
+            return;
+        }
+        await LoadConfigurationsAsync(preferredConfiguration, ct);
+        SaveSettings();
     }
 
     private async Task<IReadOnlyDictionary<long, int>?> ReadReleaseCountsAsync(string server, CancellationToken ct)
@@ -296,6 +402,7 @@ public partial class MainWindow : Window
     private async Task ConfigureDatabaseAsync()
     {
         if (!_ready || _busy || _closed) return;
+        var wasOffline = IsOffline;
         var dialog = new DatabaseSettingsWindow(_settings.ReleaseDatabasePath, _settings.ReleaseDatabaseReadOnly) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         try
@@ -315,36 +422,47 @@ public partial class MainWindow : Window
             return;
         }
 
-        var client = _client;
-        var rows = _buildRows;
-        var view = _view;
-        if (client is null || rows is null || view is null)
+        if (IsOffline || wasOffline)
         {
-            StatusText.Text = "Release database settings saved.";
+            // No authenticated client or hidden token survives a mode change.
+            _ready = false;
+            try
+            {
+                _client?.Dispose();
+                _client = null;
+                _offlineServer = null;
+                _cachedProjects = [];
+                Projects.ItemsSource = null;
+                Configurations.ItemsSource = null;
+                ClearBuilds();
+                ServerInput.Text = _settings.Server;
+                TokenInput.Clear();
+                RememberToken.IsChecked = false;
+                if (!IsOffline)
+                {
+                    try
+                    {
+                        var token = SettingsStore.LoadToken(_settings.Server);
+                        if (!string.IsNullOrEmpty(token))
+                        {
+                            TokenInput.Password = token;
+                            RememberToken.IsChecked = true;
+                        }
+                    }
+                    catch (Exception ex) { StatusText.Text = "Could not load the saved token: " + ex.Message; }
+                }
+            }
+            finally { _ready = true; }
+            ApplyAccessMode();
+            SelectionControls.IsEnabled = IsOffline;
+            if (IsOffline) await RefreshAsync();
+            else StatusText.Text = "Click Connect to authenticate.";
             return;
         }
 
-        await RunAsync("Loading release metadata...", async ct =>
-        {
-            var selectedId = (BuildGrid.SelectedItem as TeamCityBuild)?.Id;
-            var counts = await ReadReleaseCountsAsync(client.Server.AbsoluteUri, ct);
-            ct.ThrowIfCancellationRequested();
-            // Keep the existing TeamCity rows and sort order; only metadata changes.
-            for (var index = 0; index < rows.Count; index++)
-            {
-                var build = rows[index];
-                var count = counts is null ? (int?)null : counts.GetValueOrDefault(build.Id);
-                if (build.ReleaseCount != count)
-                    rows[index] = build with { ReleaseCount = count };
-            }
-            view.Refresh();
-            if (selectedId.HasValue)
-            {
-                var selected = rows.FirstOrDefault(b => b.Id == selectedId.Value);
-                if (selected is not null && view.Contains(selected)) BuildGrid.SelectedItem = selected;
-            }
-            ShowCount();
-        });
+        // Publish the current project to the newly selected database without disconnecting.
+        if (_client is not null) await RefreshAsync();
+        else StatusText.Text = "Release database settings saved.";
     }
 
     private async void Project_Changed(object sender, SelectionChangedEventArgs e) =>
@@ -358,7 +476,9 @@ public partial class MainWindow : Window
     private async void History_Changed(object sender, SelectionChangedEventArgs e) => await RefreshAsync();
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshAsync();
 
-    private Task RefreshAsync() => _client is null ? Task.CompletedTask :
+    private Task RefreshAsync() => IsOffline
+        ? RunAsync("Loading published builds from SQLite...", LoadOfflineCatalogAsync)
+        : _client is null ? Task.CompletedTask :
         RunAsync("Loading builds...", async ct =>
         {
             if (Configurations.ItemsSource is null) await LoadConfigurationsAsync(null, ct);
@@ -390,6 +510,9 @@ public partial class MainWindow : Window
     {
         if (_view is null) return;
         StatusText.Text = $"{_view.Cast<object>().Count()} / {_buildRows?.Count ?? 0} builds shown";
+        if (IsOffline && Projects.SelectedItem is TeamCityProject project &&
+            _cachedProjects.FirstOrDefault(p => p.Project.Id == project.Id) is { } cached)
+            StatusText.Text += " | Published " + cached.UpdatedUtc.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss");
         if (_releaseWarning is not null) StatusText.Text += " | " + _releaseWarning;
     }
 
@@ -408,10 +531,10 @@ public partial class MainWindow : Window
     {
         if (!_ready) return;
         DatabaseButton.IsEnabled = !_busy;
-        OpenButton.IsEnabled = !_busy && _client is not null && BuildGrid.SelectedItem is TeamCityBuild;
-        ArtifactsButton.IsEnabled = !_busy && _client is not null &&
+        OpenButton.IsEnabled = !_busy && !IsOffline && _client is not null && BuildGrid.SelectedItem is TeamCityBuild;
+        ArtifactsButton.IsEnabled = !_busy && !IsOffline && _client is not null &&
             BuildGrid.SelectedItem is TeamCityBuild { State: "finished" or "running" };
-        ReleaseButton.IsEnabled = !_busy && _client is not null &&
+        ReleaseButton.IsEnabled = !_busy && ActiveServer is not null &&
             BuildGrid.SelectedItem is TeamCityBuild { Id: > 0 };
         OnlyReleasedBuilds.IsEnabled = !_busy && _view is not null && _releaseCountsAvailable;
         ExportButton.IsEnabled = !_busy && _view?.IsEmpty == false;
@@ -432,14 +555,14 @@ public partial class MainWindow : Window
 
     private void OpenBuild()
     {
-        if (_busy || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build) return;
+        if (_busy || IsOffline || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build) return;
         try { Process.Start(new ProcessStartInfo(_client.BuildPage(build.Id).AbsoluteUri) { UseShellExecute = true }); }
         catch (Exception ex) { StatusText.Text = "Could not open build: " + ex.Message; }
     }
 
     private void Artifacts_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build) return;
+        if (_busy || IsOffline || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build) return;
         var window = new ArtifactsWindow(_client, build) { Owner = this };
         window.ShowDialog();
     }
@@ -451,8 +574,7 @@ public partial class MainWindow : Window
 
     private Task OpenReleaseAsync(TeamCityBuild build)
     {
-        if (_busy || _client is null || build.Id <= 0) return Task.CompletedTask;
-        var server = _client.Server.AbsoluteUri;
+        if (_busy || ActiveServer is not { } server || build.Id <= 0) return Task.CompletedTask;
         return RunAsync("Loading release details...", async ct =>
         {
             var store = CreateReleaseStore();
@@ -499,12 +621,12 @@ public partial class MainWindow : Window
 
     private void SaveSettings()
     {
-        if (_client is null) return;
+        if (ActiveServer is not { } server) return;
         try
         {
-            var settings = new ClientSettings
+            var settings = _settings with
             {
-                Server = _client.Server.AbsoluteUri,
+                Server = server,
                 ProjectId = (Projects.SelectedItem as TeamCityProject)?.Id,
                 ConfigurationId = (Configurations.SelectedItem as BuildConfiguration)?.Id,
                 HistorySize = HistorySize.SelectedItem is int count ? count : 100,
@@ -514,17 +636,20 @@ public partial class MainWindow : Window
             };
             SettingsStore.Save(settings);
             _settings = settings;
-            if (RememberToken.IsChecked == true)
-                SettingsStore.RememberToken(settings.Server, TokenInput.Password.Trim());
-            else
-                SettingsStore.ForgetToken();
+            if (!IsOffline)
+            {
+                if (RememberToken.IsChecked == true)
+                    SettingsStore.RememberToken(settings.Server, TokenInput.Password.Trim());
+                else
+                    SettingsStore.ForgetToken();
+            }
         }
         catch (Exception ex) { _settingsWarning = "Could not save settings or token: " + ex.Message; }
     }
 
     private void RememberToken_Unchecked(object sender, RoutedEventArgs e)
     {
-        if (!_ready) return;
+        if (!_ready || IsOffline) return;
         try
         {
             SettingsStore.ForgetToken();
@@ -543,7 +668,7 @@ public partial class MainWindow : Window
         else if (e.Key == Key.F5)
         {
             e.Handled = true;
-            if (_client is null) await ConnectAsync(); else await RefreshAsync();
+            if (IsOffline || _client is not null) await RefreshAsync(); else await ConnectAsync();
         }
     }
 

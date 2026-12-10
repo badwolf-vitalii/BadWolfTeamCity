@@ -4,7 +4,7 @@
         Style="{StaticResource AppWindowStyle}"
         Title="BadWolfTeamCity" Height="740" Width="1180"
         MinHeight="480" MinWidth="780" WindowStartupLocation="CenterScreen"
-        PreviewKeyDown="Window_KeyDown" StateChanged="Window_StateChanged" Closed="Window_Closed">
+        Loaded="Window_Loaded" PreviewKeyDown="Window_KeyDown" StateChanged="Window_StateChanged" Closed="Window_Closed">
   <Grid Margin="16">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>

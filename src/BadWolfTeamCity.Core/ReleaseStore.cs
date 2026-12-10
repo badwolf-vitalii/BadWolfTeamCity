@@ -57,7 +57,7 @@ public sealed class ReleaseStore
         return (current, legacy);
     }
 
-    private SqliteConnection Open()
+    internal SqliteConnection Open()
     {
         if (_createIfMissing) Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
