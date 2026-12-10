@@ -66,6 +66,9 @@ public partial class ReleaseWindow : Window
         _drafts = new ObservableCollection<DraftRelease>(_original.Select(r => new DraftRelease(r)));
 
         InitializeComponent();
+        MakeKitButton.ToolTip = _artifactClient is null
+            ? "Artifact availability cannot be checked without a TeamCity connection."
+            : "Checking whether this build has downloadable artifacts...";
         BuildTitle.Text = $"{build.Configuration} — {build.Version}";
         BuildDetails.Text = $"Build number: {build.Number}\nBranch: {build.Branch}   |   ID: {build.Id}";
         if (_store.IsReadOnly)
@@ -97,7 +100,8 @@ public partial class ReleaseWindow : Window
         else ReleaseList.Focus();
 
         // The dialog stays usable while artifact metadata is checked. Never
-        // contact TeamCity in read-only mode or show the action speculatively.
+        // contact TeamCity in read-only mode. The action stays disabled until
+        // kit generation is implemented, with a tooltip explaining why.
         if (_store.IsReadOnly || _artifactClient is null) return;
 
         using var probe = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -106,16 +110,20 @@ public partial class ReleaseWindow : Window
         try
         {
             var hasArtifacts = await _artifactClient.HasDownloadableArtifactsAsync(_buildId, probe.Token);
-            if (!probe.IsCancellationRequested && IsVisible && hasArtifacts)
-                MakeKitButton.Visibility = Visibility.Visible;
+            if (IsVisible)
+                MakeKitButton.ToolTip = probe.IsCancellationRequested
+                    ? "Artifact availability could not be checked in time."
+                    : hasArtifacts
+                        ? "Kit generation will be implemented in a future version."
+                        : "This build has no downloadable artifacts.";
         }
         catch (OperationCanceledException) when (probe.IsCancellationRequested)
         {
-            if (IsVisible) ActionHint.ToolTip = "Artifact availability could not be checked in time.";
+            if (IsVisible) MakeKitButton.ToolTip = "Artifact availability could not be checked in time.";
         }
         catch (Exception ex)
         {
-            if (IsVisible) ActionHint.ToolTip = "Could not check artifact availability: " + ex.Message;
+            if (IsVisible) MakeKitButton.ToolTip = "Could not check artifact availability: " + ex.Message;
         }
         finally { Closed -= cancelOnClose; }
     }
