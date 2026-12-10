@@ -60,7 +60,7 @@
     </Grid>
     <DockPanel Grid.Row="3" Margin="0,0,0,8">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-        <Button x:Name="OpenButton" Content="_Open build" ToolTip="Alt+O" Click="Open_Click" IsEnabled="False"/>
+        <Button x:Name="OpenButton" Content="_Open in TeamCity" ToolTip="Open the selected build in TeamCity (Alt+O)" Click="Open_Click" IsEnabled="False"/>
         <Button x:Name="ArtifactsButton" Content="_Artifacts..." ToolTip="Alt+A" Click="Artifacts_Click" IsEnabled="False"/>
         <Button x:Name="ReleaseButton" Content="_Release" ToolTip="Alt+R" Click="Release_Click" IsEnabled="False"/>
         <Button x:Name="ExportButton" Content="_Export JSON" ToolTip="Alt+E" Click="Export_Click" IsEnabled="False"/>

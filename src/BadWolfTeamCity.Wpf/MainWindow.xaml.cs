@@ -340,8 +340,13 @@ public partial class MainWindow : Window
     private void Open_Click(object sender, RoutedEventArgs e) => OpenBuild();
     private void Build_DoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is DependencyObject source &&
-            ItemsControl.ContainerFromElement(BuildGrid, source) is DataGridRow) OpenBuild();
+        if (e.ChangedButton != MouseButton.Left ||
+            e.OriginalSource is not DependencyObject source ||
+            ItemsControl.ContainerFromElement(BuildGrid, source) is not DataGridRow { Item: TeamCityBuild build })
+            return;
+
+        e.Handled = true;
+        OpenRelease(build);
     }
 
     private void OpenBuild()
@@ -360,7 +365,12 @@ public partial class MainWindow : Window
 
     private void Release_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build || build.Id <= 0) return;
+        if (BuildGrid.SelectedItem is TeamCityBuild build) OpenRelease(build);
+    }
+
+    private void OpenRelease(TeamCityBuild build)
+    {
+        if (_busy || _client is null || build.Id <= 0) return;
         try
         {
             var dialog = new ReleaseWindow(_releaseStore, _client.Server.AbsoluteUri, build) { Owner = this };
