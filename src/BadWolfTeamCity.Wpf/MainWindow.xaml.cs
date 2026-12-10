@@ -77,6 +77,9 @@ public partial class MainWindow : Window
         catch (Exception ex) { StatusText.Text = "Could not load local settings: " + ex.Message; }
         HistorySize.SelectedItem = new[] { 25, 50, 100, 250, 500 }.Contains(_settings.HistorySize)
             ? _settings.HistorySize : 100;
+        // Offline viewers start with releases only; manual changes remain
+        // in effect for this session, including after F5 and project changes.
+        OnlyReleasedBuilds.IsChecked = IsOffline;
         _ready = true;
         ApplyTheme();
         UpdateDatabaseLabel();
@@ -459,6 +462,8 @@ public partial class MainWindow : Window
                 Projects.ItemsSource = null;
                 Configurations.ItemsSource = null;
                 ClearBuilds();
+                if (wasOffline != IsOffline)
+                    OnlyReleasedBuilds.IsChecked = IsOffline;
                 ServerInput.Text = _settings.Server;
                 TokenInput.Clear();
                 RememberToken.IsChecked = false;
