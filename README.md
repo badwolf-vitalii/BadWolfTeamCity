@@ -2,6 +2,10 @@
 
 A Windows desktop client for TeamCity. Connect to a TeamCity server from your own network, browse accessible projects and build configurations, inspect recent builds from all branches, open build pages, download build artifacts, associate release links with builds, and export the displayed build history.
 
+## Version 0.5.0
+
+The release workflow now supports optional kit generation and publication providers, with separate local and published kit paths, independently scoped artifact access for related builds, and persisted publication metadata. The desktop client also includes more reliable tray restoration and improved light/dark styling for editable drop-downs and disabled lists. No provider is required to use the standard build and release features.
+
 ## Requirements
 
 - Windows 10 version 1809 or later, or Windows 11
@@ -19,7 +23,7 @@ A Windows desktop client for TeamCity. Connect to a TeamCity server from your ow
 5. Optionally select **Remember token on this PC**, then click **Connect**.
 6. Select a project and build configuration (or all configurations). Choose the history size and use the filter to narrow the results.
 
-After connecting, the connection settings collapse automatically. Use **Connection...** in the header to reopen them. The header's **Dark / Light** switch changes the appearance of both the main window and artifact browser; the selected theme is remembered between launches, even before connecting. In connected/editor mode, minimizing the main window hides it in the Windows notification area. Double-click the tray icon or select **Open** from its context menu to restore the previous window state. Select **Exit** in the tray menu or close the main window to quit. Read-only viewers minimize normally to the taskbar and do not run a tray monitor.
+After connecting, the connection settings collapse automatically. Use **Connection...** in the header to reopen them. The header's **Dark / Light** switch changes the appearance of both the main window and artifact browser; the selected theme is remembered between launches, even before connecting. In connected/editor mode, minimizing the main window hides it in the Windows notification area. Double-click the tray icon or select **Open** from its context menu to restore the previous normal or maximized window state and bring the window (or its active modal dialog) forward, subject to Windows foreground activation rules. Select **Exit** in the tray menu or close the main window to quit. Read-only viewers minimize normally to the taskbar and do not run a tray monitor.
 
 F5 refreshes the build history; F3 focuses its filter. Alt+O (**Open in TeamCity**) opens the selected build in your browser, Alt+A opens its artifacts, Alt+R edits its release links, and Alt+E exports the visible build history. Double-click a build to open its Release dialog. **Export JSON** saves the currently displayed rows, including their build numbers and revisions when available. The Version column and exported Version field use the final segment after # (or the full number when # is absent). Branch-labelled versions in the form `major.minor.patch-branch.counter` are normalized to `major.minor.patch.counter`, e.g. `1.2.3-release.45` becomes `1.2.3.45`. Only recognized numeric versions (three or four components, including the branch-labelled format above) are shown in Version. Temporary counters, hashes, unresolved parameters, missing or malformed versions remain blank; the original Build number is always preserved. The displayed version updates when the editor retrieves the final number from TeamCity; read-only viewers see the updated cached version after refreshing. The original Branch is also preserved, and the filter matches the normalized version. These are not independently verified assembly versions.
 
@@ -41,11 +45,25 @@ Double-click a build, or select it and click **Release** (Alt+R). The dialog dis
 
 - **Jira release**: the URL of an existing Jira release.
 - **Confluence release notes**: the URL of the release notes page.
-- **Kit**: an HTTP(S) URL, absolute Windows drive path or UNC network share path (including equivalent file URLs).
+- **Kit**: the published release folder or another HTTP(S) URL, absolute Windows drive path or UNC network share path (including equivalent file URLs).
+- **Local kit** (editor only): the generated local file path. **Make kit** fills this field without changing the published Kit link. **Publish** asks the installed provider to publish that file to a directory, then fills Kit with the returned folder path. Click **Save** to persist both fields. Publishing does not require a live artifact download. Closing the dialog without saving discards metadata edits, not files already generated or published.
 
-Use **Open** to visit a web link or open a kit folder in Explorer (a kit file is selected in Explorer, not executed). Opening a link does not save it. **Save** atomically persists the entire list of releases for the selected build; **Cancel** discards all changes, including additions and deletions. The configuration name is required, but links are optional. Clearing all links keeps the named release; use **Delete** to remove it explicitly. Switching between releases preserves unsaved edits within the dialog. **Make kit** is hidden in read-only mode. In editor mode the button is visible but disabled; its tooltip explains whether artifact availability is being checked, no downloadable artifacts are available, the check failed or timed out, or kit generation has not yet been implemented. The dialog checks published artifact metadata (including nested folders) asynchronously without blocking release link editing or downloading artifact contents.
+Use **Open** to visit a web link or open a kit folder in Explorer (a kit file is selected in Explorer, not executed). Opening a link does not save it. **Save** atomically persists the entire list of releases for the selected build; **Cancel** discards all changes, including additions and deletions. The configuration name is required, but links are optional. Clearing all links keeps the named release; use **Delete** to remove it explicitly. Switching between releases preserves unsaved edits within the dialog. **Make kit** is hidden in read-only mode. In editor mode it becomes available only when the selected build has downloadable artifacts, a compatible optional kit builder is installed, and a release with a configuration name is selected. Otherwise its tooltip explains why. The dialog checks published artifact metadata (including nested folders) asynchronously without blocking release link editing or downloading artifact contents. See [Optional kit builder](#optional-kit-builder).
 
-Release metadata is stored in SQLite. The default database is `%LOCALAPPDATA%/BadWolfTeamCity/releases.sqlite3`. Each record in `build_releases` is keyed by normalized TeamCity server URL, numeric build ID and a stable release ID. Builds with identical displayed versions and builds on different servers remain independent. All releases are restored when the same build is selected after a refresh or application restart. Existing single-release records from the earlier schema are migrated transactionally and appear as a release named **Default**, which can be renamed; their links are preserved. Back up the database before downgrading to an older application version, which does not understand the new schema. The database stores links in plain text and contains no TeamCity token. Back up or share it only in accordance with your organization's policies. No Jira or Confluence API requests, release changes, uploads or kit creation are performed.
+Release metadata is stored in SQLite. The default database is `%LOCALAPPDATA%/BadWolfTeamCity/releases.sqlite3`. Each record in `build_releases` is keyed by normalized TeamCity server URL, numeric build ID and a stable release ID. Builds with identical displayed versions and builds on different servers remain independent. All releases are restored when the same build is selected after a refresh or application restart. Existing single-release records from the earlier schema are migrated transactionally and appear as a release named **Default**, which can be renamed; their links are preserved. Back up the database before downgrading to an older application version, which does not understand the new schema. The database stores links in plain text and contains no TeamCity token. Back up or share it only in accordance with your organization's policies. The public application does not make Jira or Confluence API requests. Kit generation and filesystem publication are delegated to an optional locally installed provider. Existing databases gain local-kit and provider metadata columns transactionally in editor mode. Local paths are stored in the shared database as plain text, but excluded from read-only queries and UI; this is not a filesystem access boundary. Older read-only schemas remain supported; do not use older editors that would discard the added metadata.
+
+## Optional kit builder
+
+The public application contains only a versioned plugin contract and a host for the **Make kit** action. It builds and runs without any private repositories, private NuGet feeds or provider DLLs. Packaging rules, destination selection and implementation-specific UI belong to the separate provider.
+
+- Build the provider against `BadWolfTeamCity.Kit.Abstractions.dll` (contract version 1.1.0, assembly version 1.1.0.0, supplied by BadWolfTeamCity 0.5.0; rebuild providers against this contract), targeting .NET 8. The provider assembly must be named `BadWolfTeamCity.KitBuilder.dll` and contain exactly one public, non-abstract `IKitBuilder` implementation with a public parameterless constructor.
+- Reference the public contract from a local checkout or a compiled contract DLL. Do not add a reference to the private provider in the public solution. For dependency resolution, use `<EnableDynamicLoading>true</EnableDynamicLoading>` in the provider project and deploy its dependency files, including its `.deps.json` if generated.
+- Put the provider and its dependencies in `plugins/kit/` relative to `BadWolfTeamCity.exe`, then restart the application. This folder is ignored by Git; do not publish private binaries, source code, packaging rules or internal paths in the public repository.
+- The provider receives the selected build metadata and selected release draft, an artifact service scoped to that build, an optional paged related-build service, progress reporting and cancellation. The related-build service accepts an exact configuration ID, lists finished builds across branches and provides each with its own scoped artifact service on the same authenticated server. No product-specific configuration IDs are embedded in the host. The contract does not expose the access token or the database. Artifact IDs must be obtained from the supplied service; it uses the host's authenticated download implementation. The provider may show its own UI, but must keep the dispatcher responsive, await all work, honor cancellation and own cleanup of partial outputs. No callback should be used after the operation returns.
+- A successful builder returns the resulting absolute local file path and optional provider-defined publication profile/version. The host puts the path in **Local kit**. A provider implementing the optional `IKitPublisher` capability owns the destination picker, publication naming, copying and cleanup, returning the published directory in **Kit**. The host persists both paths and opaque publication metadata on Save. Returning null, cancelling or failing leaves the corresponding previous link unchanged. Editing the local path clears stale provider metadata. Publication rules and destination preferences belong exclusively to the provider.
+- The provider runs in the application's process with the current user's privileges. Assembly dependency isolation is not a security sandbox. Install only trusted provider binaries from an authorized source. Read-only mode does not load the provider or query artifact availability.
+
+The test-only fixture under `src/tests` verifies the plugin contract without containing any actual kit generation logic.
 
 ## Shared release database
 
@@ -81,9 +99,11 @@ src/
   BadWolfTeamCity.sln
   Directory.Build.props
   BadWolfTeamCity.Core/
+  BadWolfTeamCity.Kit.Abstractions/
   BadWolfTeamCity.Wpf/
   tests/
     BadWolfTeamCity.Core.Tests/
+    BadWolfTeamCity.KitBuilder.TestPlugin/
 ```
 
 ## Build and test
@@ -93,7 +113,7 @@ dotnet build src/BadWolfTeamCity.sln -c Release
 dotnet test src/BadWolfTeamCity.sln -c Release
 ```
 
-The automated tests use fake HTTP responses and temporary SQLite databases and do not require a live TeamCity server or credentials. TeamCity operations are read-only; release links are saved in the selected database. Build triggering, log download and kit generation are future features.
+The automated tests use fake HTTP responses and temporary SQLite databases and do not require a live TeamCity server or credentials. TeamCity operations are read-only; release links are saved in the selected database. Build triggering and log download are future features. Actual kit generation requires a separately supplied provider.
 
 See the [TeamCity REST API documentation](https://www.jetbrains.com/help/teamcity/rest/teamcity-rest-api-documentation.html).
 

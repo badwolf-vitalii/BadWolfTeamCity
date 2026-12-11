@@ -428,5 +428,71 @@ public sealed class ReleaseStoreTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => Store.Load(Server, -1));
     }
 
+    [Fact]
+    public void LocalKitAndPublishedFolderPersistSeparatelyAndViewersNeverLoadLocalMetadata()
+    {
+        var release = Release("Example", new ReleaseLinks(Kit: @"\\server\share\published")) with
+        {
+            LocalKit = @"C:\Local\kit.zip",
+            Publication = new BadWolfTeamCity.Kit.Abstractions.KitPublicationInfo("profile", "1.2.3.5")
+        };
+        Store.Save(Server, 42, [release]);
+        var reopened = new ReleaseStore(Database);
+        Assert.Equal(release, Assert.Single(reopened.Load(Server, 42)));
+        var before = File.ReadAllBytes(Database);
+        var viewer = new ReleaseStore(Database, readOnly: true);
+        Assert.Equal(release with { LocalKit = "", Publication = null }, Assert.Single(viewer.Load(Server, 42)));
+        Assert.Equal(before, File.ReadAllBytes(Database));
+        var updated = release with { LocalKit = @"C:\Local\other.zip", Publication = null };
+        reopened.Save(Server, 42, [updated], [release]);
+        Assert.Equal(updated, Assert.Single(Store.Load(Server, 42)));
+        Assert.Throws<InvalidOperationException>(() => Store.Save(Server, 42, [release], [release]));
+    }
+
+    [Fact]
+    public void ExistingDatabaseWithoutLocalKitColumnsCanBeReadBeforeEditorMigratesIt()
+    {
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE build_releases (
+                    server_url TEXT NOT NULL, build_id INTEGER NOT NULL,
+                    release_id TEXT NOT NULL, configuration TEXT NOT NULL,
+                    jira_release TEXT NOT NULL, confluence_release_notes TEXT NOT NULL,
+                    kit TEXT NOT NULL, sort_order INTEGER NOT NULL, updated_utc TEXT NOT NULL,
+                    PRIMARY KEY (server_url, build_id, release_id)
+                );
+                INSERT INTO build_releases VALUES ('https://example.test/', 42, '11111111111111111111111111111111',
+                    'Existing', '', '', 'https://example.test/kit', 0, '');
+                """;
+            command.ExecuteNonQuery();
+        }
+        // Use the fixture's server normalization independently of its Server constant.
+        const string server = "https://example.test/";
+        var before = File.ReadAllBytes(Database);
+        var viewer = new ReleaseStore(Database, readOnly: true);
+        var old = Assert.Single(viewer.Load(server, 42));
+        Assert.Empty(old.LocalKit);
+        Assert.Equal(before, File.ReadAllBytes(Database));
+        var editor = new ReleaseStore(Database);
+        Assert.Equal(old, Assert.Single(editor.Load(server, 42)));
+        var changed = old with { LocalKit = @"C:\Local\kit.zip" };
+        editor.Save(server, 42, [changed], [old]);
+        Assert.Equal(changed, Assert.Single(editor.Load(server, 42)));
+        Assert.Equal(old, Assert.Single(viewer.Load(server, 42)));
+    }
+
+    [Fact]
+    public void LocalKitRejectsWebUrlsAndOrphanedPublicationMetadata()
+    {
+        Assert.Throws<ArgumentException>(() => (Release("Example") with { LocalKit = "https://example.test/kit.zip" }).Normalize());
+        Assert.Throws<ArgumentException>(() => (Release("Example") with
+        {
+            Publication = new BadWolfTeamCity.Kit.Abstractions.KitPublicationInfo("profile", "1.2.3.4")
+        }).Normalize());
+    }
+
     public void Dispose() => _directory.Delete(recursive: true);
 }

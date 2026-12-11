@@ -10,6 +10,12 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{8FB55AD8
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BadWolfTeamCity.Core.Tests", "tests\BadWolfTeamCity.Core.Tests\BadWolfTeamCity.Core.Tests.csproj", "{CA5DFB19-17FB-42E8-AFE0-840B38F3A5BA}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BadWolfTeamCity.Kit.Abstractions", "BadWolfTeamCity.Kit.Abstractions\BadWolfTeamCity.Kit.Abstractions.csproj", "{ABF8BF31-A8EC-4A77-AE93-3AC98157F0A0}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BadWolfTeamCity.KitBuilder.TestPlugin", "tests\BadWolfTeamCity.KitBuilder.TestPlugin\BadWolfTeamCity.KitBuilder.TestPlugin.csproj", "{EB744359-448C-4390-924A-A8A49016B61C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BadWolfTeamCity.Wpf.Tests", "tests\BadWolfTeamCity.Wpf.Tests\BadWolfTeamCity.Wpf.Tests.csproj", "{D548D0A9-2758-487F-9276-C0D9C2789C1D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,8 +34,22 @@ Global
 		{CA5DFB19-17FB-42E8-AFE0-840B38F3A5BA}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{CA5DFB19-17FB-42E8-AFE0-840B38F3A5BA}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{CA5DFB19-17FB-42E8-AFE0-840B38F3A5BA}.Release|Any CPU.Build.0 = Release|Any CPU
+		{ABF8BF31-A8EC-4A77-AE93-3AC98157F0A0}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{ABF8BF31-A8EC-4A77-AE93-3AC98157F0A0}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{ABF8BF31-A8EC-4A77-AE93-3AC98157F0A0}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{ABF8BF31-A8EC-4A77-AE93-3AC98157F0A0}.Release|Any CPU.Build.0 = Release|Any CPU
+		{EB744359-448C-4390-924A-A8A49016B61C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EB744359-448C-4390-924A-A8A49016B61C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EB744359-448C-4390-924A-A8A49016B61C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EB744359-448C-4390-924A-A8A49016B61C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D548D0A9-2758-487F-9276-C0D9C2789C1D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D548D0A9-2758-487F-9276-C0D9C2789C1D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D548D0A9-2758-487F-9276-C0D9C2789C1D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D548D0A9-2758-487F-9276-C0D9C2789C1D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
+		{D548D0A9-2758-487F-9276-C0D9C2789C1D} = {8FB55AD8-BA24-4E71-9F17-A901D77F8354}
+		{EB744359-448C-4390-924A-A8A49016B61C} = {8FB55AD8-BA24-4E71-9F17-A901D77F8354}
 		{CA5DFB19-17FB-42E8-AFE0-840B38F3A5BA} = {8FB55AD8-BA24-4E71-9F17-A901D77F8354}
 	EndGlobalSection
 EndGlobal

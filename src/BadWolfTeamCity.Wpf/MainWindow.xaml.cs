@@ -45,12 +45,13 @@ public partial class MainWindow : Window
         internal BuildMonitorTracker Tracker { get; } = new();
         internal CancellationTokenSource Cancellation { get; } = new();
     }
-    private WindowState _restoreState = WindowState.Normal;
+    private readonly TrayWindowRestorer _trayWindow;
     private static readonly BuildConfiguration AllConfigurations = new("", "All configurations");
 
     public MainWindow()
     {
         InitializeComponent();
+        _trayWindow = new TrayWindowRestorer(this);
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         Header.Text = "BadWolfTeamCity  " + version?.ToString(3);
         Title = Header.Text;
@@ -165,34 +166,22 @@ public partial class MainWindow : Window
     private void Window_StateChanged(object? sender, EventArgs e)
     {
         if (!_ready || _closed) return;
-        if (WindowState != WindowState.Minimized)
-        {
-            _restoreState = WindowState;
-            return;
-        }
-        if (IsOffline || _tray is null) return;
         try
         {
-            // Make the restore entry available before removing the taskbar window.
-            _tray.ShowIcon();
-            ShowInTaskbar = false;
-            Hide();
+            _trayWindow.HandleStateChanged(!IsOffline && _tray is not null, () => _tray?.ShowIcon());
         }
-        catch (Exception ex)
-        {
-            ShowInTaskbar = true;
-            if (!IsVisible) Show();
-            StatusText.Text = "Could not minimize to tray: " + ex.Message;
-        }
+        catch (Exception ex) { StatusText.Text = "Could not minimize to tray: " + ex.Message; }
     }
 
-    private void RestoreFromTray()
+    private async void RestoreFromTray()
     {
         if (_closed) return;
-        ShowInTaskbar = true;
-        WindowState = _restoreState;
-        if (!IsVisible) Show();
-        Activate();
+        try { await _trayWindow.RestoreAsync(); }
+        catch (Exception ex)
+        {
+            if (!_closed) StatusText.Text = "Could not restore from tray: " + ex.Message;
+            Debug.WriteLine("Tray restore: " + ex);
+        }
     }
 
     private async Task RunAsync(string message, Func<CancellationToken, Task> action)
