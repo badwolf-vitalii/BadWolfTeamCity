@@ -2,9 +2,11 @@
 
 A Windows desktop client for TeamCity. Connect to a TeamCity server from your own network, browse accessible projects and build configurations, inspect recent builds from all branches, open build pages, download build artifacts, associate release links with builds, and export the displayed build history.
 
-## Version 0.5.0
+## Version 0.6.0
 
-The release workflow now supports optional kit generation and publication providers, with separate local and published kit paths, independently scoped artifact access for related builds, and persisted publication metadata. The desktop client also includes more reliable tray restoration and improved light/dark styling for editable drop-downs and disabled lists. No provider is required to use the standard build and release features.
+Artifact downloads now run independently of the artifact browser and can be managed from the Downloads window (Ctrl+J), including concurrent transfers, progress, cancellation and access to saved files. Exiting the application or entering read-only mode with active downloads requires confirmation and waits for cleanup. New build notifications restore the application and select the corresponding build directly in the build history, including builds outside the current history limit.
+
+The optional kit generation and publication integration introduced in version 0.5.0 remains compatible with kit contract version 1.1.0. No provider is required to use the standard build and release features.
 
 ## Requirements
 
@@ -60,7 +62,7 @@ Release metadata is stored in SQLite. The default database is `%LOCALAPPDATA%/Ba
 
 The public application contains only a versioned plugin contract and a host for the **Make kit** action. It builds and runs without any private repositories, private NuGet feeds or provider DLLs. Packaging rules, destination selection and implementation-specific UI belong to the separate provider.
 
-- Build the provider against `BadWolfTeamCity.Kit.Abstractions.dll` (contract version 1.1.0, assembly version 1.1.0.0, supplied by BadWolfTeamCity 0.5.0; rebuild providers against this contract), targeting .NET 8. The provider assembly must be named `BadWolfTeamCity.KitBuilder.dll` and contain exactly one public, non-abstract `IKitBuilder` implementation with a public parameterless constructor.
+- Build the provider against `BadWolfTeamCity.Kit.Abstractions.dll` (contract version 1.1.0, assembly version 1.1.0.0, supplied by BadWolfTeamCity 0.5.0 and 0.6.0; rebuild providers if their contract version differs), targeting .NET 8. The provider assembly must be named `BadWolfTeamCity.KitBuilder.dll` and contain exactly one public, non-abstract `IKitBuilder` implementation with a public parameterless constructor.
 - Reference the public contract from a local checkout or a compiled contract DLL. Do not add a reference to the private provider in the public solution. For dependency resolution, use `<EnableDynamicLoading>true</EnableDynamicLoading>` in the provider project and deploy its dependency files, including its `.deps.json` if generated.
 - Put the provider and its dependencies in `plugins/kit/` relative to `BadWolfTeamCity.exe`, then restart the application. This folder is ignored by Git; do not publish private binaries, source code, packaging rules or internal paths in the public repository.
 - The provider receives the selected build metadata and selected release draft, an artifact service scoped to that build, an optional paged related-build service, progress reporting and cancellation. The related-build service accepts an exact configuration ID, lists finished builds across branches and provides each with its own scoped artifact service on the same authenticated server. No product-specific configuration IDs are embedded in the host. The contract does not expose the access token or the database. Artifact IDs must be obtained from the supplied service; it uses the host's authenticated download implementation. The provider may show its own UI, but must keep the dispatcher responsive, await all work, honor cancellation and own cleanup of partial outputs. No callback should be used after the operation returns.
