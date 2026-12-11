@@ -17,6 +17,13 @@ namespace BadWolfTeamCity.Wpf;
 public partial class MainWindow : Window
 {
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly ArtifactDownloadManager _downloads = new(Dispatcher.CurrentDispatcher);
+    private DownloadsWindow? _downloadsWindow;
+    private bool _exitPending;
+    private BuildNotificationTarget? _pendingNotification;
+    private bool _handlingNotification;
+    private bool _notificationConnectAttempted;
+    private long? _pinnedNotificationBuildId;
     private TeamCityClient? _client;
     private ClientSettings _settings = new();
     private bool _ready;
@@ -52,6 +59,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _trayWindow = new TrayWindowRestorer(this);
+        _downloads.Changed += UpdateDownloadsButton;
+        Activated += (_, _) => SchedulePendingNotification();
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         Header.Text = "BadWolfTeamCity  " + version?.ToString(3);
         Title = Header.Text;
@@ -93,6 +102,7 @@ public partial class MainWindow : Window
         if (_startupLoaded) return;
         _startupLoaded = true;
         if (IsOffline) await RefreshAsync();
+        SchedulePendingNotification();
     }
 
     private void ApplyAccessMode()
@@ -101,6 +111,15 @@ public partial class MainWindow : Window
         TeamCityBrandLink.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
         OpenButton.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
         ArtifactsButton.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
+        DownloadsButton.Visibility = IsOffline ? Visibility.Collapsed : Visibility.Visible;
+        if (IsOffline)
+        {
+            _downloadsWindow?.Close();
+            _downloads.ClearFinished();
+            _pendingNotification = null;
+        }
+        else _downloads.AllowNewDownloads();
+        UpdateDownloadsButton();
         if (IsOffline)
         {
             SetConnectionExpanded(false);
@@ -122,7 +141,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                _tray = new TrayController(Dispatcher, RestoreFromTray, Close);
+                _tray = new TrayController(Dispatcher, RestoreFromTray, Close, OpenDownloadsFromTray, ActivateBuildNotification);
                 _tray.ShowIcon();
             }
             catch (Exception ex) { StatusText.Text = "Tray unavailable: " + ex.Message; }
@@ -186,7 +205,7 @@ public partial class MainWindow : Window
 
     private async Task RunAsync(string message, Func<CancellationToken, Task> action)
     {
-        if (!_ready || _busy || _closed) return;
+        if (!_ready || _busy || _closed || _exitPending) return;
         _busy = true;
         ConnectionControls.IsEnabled = false;
         SelectionControls.IsEnabled = false;
@@ -212,6 +231,7 @@ public partial class MainWindow : Window
                 if (_settingsWarning is not null) StatusText.Text += " | " + _settingsWarning;
                 UpdateButtons();
                 EnsureMonitoring();
+                SchedulePendingNotification();
             }
         }
     }
@@ -285,7 +305,7 @@ public partial class MainWindow : Window
         }
     });
 
-    private async Task LoadConfigurationsAsync(string? preferred, CancellationToken ct)
+    private async Task LoadConfigurationsAsync(string? preferred, CancellationToken ct, TeamCityBuild? includeBuild = null)
     {
         ClearBuilds();
         Configurations.ItemsSource = null;
@@ -302,10 +322,10 @@ public partial class MainWindow : Window
         var options = new[] { AllConfigurations }.Concat(configurations).ToArray();
         Configurations.ItemsSource = options;
         Configurations.SelectedItem = options.FirstOrDefault(c => c.Id == preferred) ?? AllConfigurations;
-        await LoadBuildsAsync(ct);
+        await LoadBuildsAsync(ct, includeBuild);
     }
 
-    private async Task LoadBuildsAsync(CancellationToken ct)
+    private async Task LoadBuildsAsync(CancellationToken ct, TeamCityBuild? includeBuild = null)
     {
         ClearBuilds();
         if (ActiveServer is not { } server || Projects.SelectedItem is not TeamCityProject project) return;
@@ -325,6 +345,7 @@ public partial class MainWindow : Window
             if (_client is null) return;
             rows = await _client.GetBuildsAsync(project.Id, configurationId, size, ct);
             ct.ThrowIfCancellationRequested();
+            rows = BuildHistoryRows.Include(rows, includeBuild);
             try
             {
                 var catalog = new BuildCatalogStore(CreateReleaseStore());
@@ -341,6 +362,7 @@ public partial class MainWindow : Window
         if (publicationWarning is not null)
             _releaseWarning = _releaseWarning is null ? publicationWarning : _releaseWarning + " | " + publicationWarning;
 
+        _pinnedNotificationBuildId = includeBuild?.Id;
         _buildRows = new ObservableCollection<TeamCityBuild>(rows.Select(build =>
             build with { ReleaseCount = counts is null ? null : counts.GetValueOrDefault(build.Id) }));
         BuildGrid.ItemsSource = _buildRows;
@@ -429,7 +451,14 @@ public partial class MainWindow : Window
         if (!_ready || _busy || _closed) return;
         var wasOffline = IsOffline;
         var dialog = new DatabaseSettingsWindow(_settings.ReleaseDatabasePath, _settings.ReleaseDatabaseReadOnly) { Owner = this };
-        if (dialog.ShowDialog() != true) return;
+        if (dialog.ShowDialog() != true) { SchedulePendingNotification(); return; }
+        if (!wasOffline && dialog.ConfiguredReadOnly && _downloads.ActiveCount > 0)
+        {
+            if (!ConfirmStopDownloads("Switch to read-only mode")) return;
+            await RunAsync("Cancelling downloads...", _ => _downloads.StopAsync());
+            if (_closed || _exitPending) return;
+            if (_downloads.ActiveCount > 0) { _downloads.AllowNewDownloads(); return; }
+        }
         StopMonitoring();
         try
         {
@@ -445,6 +474,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             StatusText.Text = "Could not save database settings: " + ex.Message;
+            if (!IsOffline) _downloads.AllowNewDownloads();
             EnsureMonitoring();
             return;
         }
@@ -578,7 +608,8 @@ public partial class MainWindow : Window
                 if (_tray is null) { fallback = true; continue; }
                 try
                 {
-                    if (!_tray.Notify(change, session.Client.BuildPage(change.Build.Id))) fallback = true;
+                    if (!_tray.Notify(change, new BuildNotificationTarget(session.Client.Server.AbsoluteUri,
+                        session.Project.Id, change.Build.Id))) fallback = true;
                 }
                 catch { fallback = true; }
             }
@@ -640,7 +671,9 @@ public partial class MainWindow : Window
                 (counts is null ? null : counts.GetValueOrDefault(build.Id)) };
         }
 
-        var desired = merged.Values.OrderByDescending(b => b.Id).Take(size).ToArray();
+        // Keep a notification-selected older build visible until the next
+        // explicit refresh/project/configuration change, even after polling.
+        var desired = BuildHistoryRows.TakeRecent(merged.Values, size, _pinnedNotificationBuildId);
         if (rows.SequenceEqual(desired)) return;
         // Keep the existing collection view (including the user's sorting and filters).
         for (var i = 0; i < desired.Length; i++)
@@ -674,6 +707,7 @@ public partial class MainWindow : Window
     {
         _view = null;
         _buildRows = null;
+        _pinnedNotificationBuildId = null;
         _releaseCountsAvailable = false;
         _releaseWarning = null;
         BuildGrid.ItemsSource = null;
@@ -747,8 +781,10 @@ public partial class MainWindow : Window
     private void Artifacts_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || IsOffline || _client is null || BuildGrid.SelectedItem is not TeamCityBuild build) return;
-        var window = new ArtifactsWindow(_client, build) { Owner = this };
+        var window = new ArtifactsWindow(_client, build, _downloads) { Owner = this };
         window.ShowDialog();
+        if (window.ShowDownloadsRequested) ShowDownloads();
+        SchedulePendingNotification();
     }
 
     private async void Release_Click(object sender, RoutedEventArgs e)
@@ -784,6 +820,7 @@ public partial class MainWindow : Window
             var dialog = new ReleaseWindow(store, server, build, original,
                 store.IsReadOnly ? null : _client) { Owner = this };
             var saved = dialog.ShowDialog() == true;
+            SchedulePendingNotification();
             if (_closed) return;
             UpdateReleaseCount(build.Id, saved ? dialog.SavedReleaseCount : original.Count);
             ShowCount();
@@ -865,7 +902,12 @@ public partial class MainWindow : Window
 
     private async void Window_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.F10)
+        if (e.Key == Key.J && Keyboard.Modifiers == ModifierKeys.Control && !IsOffline)
+        {
+            e.Handled = true;
+            ShowDownloads();
+        }
+        else if (e.Key == Key.F10)
         {
             e.Handled = true;
             await ConfigureDatabaseAsync();
@@ -878,9 +920,163 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateDownloadsButton()
+    {
+        DownloadsButton.Content = _downloads.ActiveCount > 0
+            ? $"Downloads ({_downloads.ActiveCount})..." : "Downloads...";
+        DownloadsButton.IsEnabled = !_exitPending && !IsOffline;
+    }
+
+    private void Downloads_Click(object sender, RoutedEventArgs e) => ShowDownloads();
+
+    private void ShowDownloads()
+    {
+        if (IsOffline || _closed || _exitPending) return;
+        if (_downloadsWindow is { } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+        var window = new DownloadsWindow(_downloads) { Owner = this };
+        _downloadsWindow = window;
+        window.Closed += (_, _) => { if (ReferenceEquals(_downloadsWindow, window)) _downloadsWindow = null; };
+        window.Show();
+    }
+
+    private async void OpenDownloadsFromTray()
+    {
+        if (_closed || IsOffline) return;
+        try
+        {
+            await _trayWindow.RestoreAsync();
+            ShowDownloads();
+        }
+        catch (Exception ex) { if (!_closed) StatusText.Text = ex.Message; }
+    }
+
+    private bool ConfirmStopDownloads(string action)
+    {
+        var message = $"{_downloads.ActiveCount} artifact download(s) are still active.\n\n" +
+            "Continue and cancel all active downloads?";
+        var result = IsVisible
+            ? MessageBox.Show(this, message, action, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+            : MessageBox.Show(message, action, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        return result == MessageBoxResult.Yes;
+    }
+
+    private async void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (_exitPending)
+        {
+            if (_downloads.ActiveCount > 0) e.Cancel = true;
+            return;
+        }
+        if (_downloads.ActiveCount == 0) return;
+        e.Cancel = true;
+        if (!ConfirmStopDownloads("Exit BadWolfTeamCity")) return;
+        _exitPending = true;
+        UpdateDownloadsButton();
+        try
+        {
+            await _downloads.StopAsync();
+            // The first Closing event must have returned even if the last
+            // download finished while the confirmation dialog was open.
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            if (!_closed) Close();
+        }
+        catch (Exception ex)
+        {
+            _exitPending = false;
+            _downloads.AllowNewDownloads();
+            UpdateDownloadsButton();
+            StatusText.Text = "Could not stop downloads: " + ex.Message;
+        }
+    }
+
+    internal async void ActivateBuildNotification(BuildNotificationTarget target)
+    {
+        if (_closed || _exitPending || IsOffline) return;
+        _pendingNotification = target;
+        _notificationConnectAttempted = false;
+        try { await _trayWindow.RestoreAsync(); }
+        catch (Exception ex) { Debug.WriteLine("Notification restore: " + ex); }
+        SchedulePendingNotification();
+    }
+
+    private void SchedulePendingNotification()
+    {
+        if (_pendingNotification is null || _handlingNotification || _closed || _exitPending || IsOffline) return;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => _ = ProcessPendingNotificationAsync()));
+    }
+
+    private bool HasOpenModalWindow() => OwnedWindows.OfType<Window>()
+        .Any(w => w.IsVisible && !ReferenceEquals(w, _downloadsWindow));
+
+    private async Task ProcessPendingNotificationAsync()
+    {
+        if (_pendingNotification is not { } target || _handlingNotification || _closed ||
+            _exitPending || IsOffline || _busy || !_startupLoaded || HasOpenModalWindow()) return;
+        _handlingNotification = true;
+        try
+        {
+            if (_client is null && !_notificationConnectAttempted &&
+                target.MatchesServer(ServerInput.Text) && !string.IsNullOrWhiteSpace(TokenInput.Password))
+            {
+                _notificationConnectAttempted = true;
+                await ConnectAsync();
+            }
+            if (_closed || IsOffline || _exitPending) return;
+            if (_client is null || !target.MatchesServer(_client.Server.AbsoluteUri))
+            {
+                StatusText.Text = $"Connect to {target.Server} to display notification build #{target.BuildId}.";
+                return;
+            }
+            // Never use a notification URL as an authenticated connection
+            // destination. Only the already connected, matching server is used.
+            if (_pendingNotification == target) _pendingNotification = null;
+            await RunAsync($"Locating build #{target.BuildId}...", async ct =>
+            {
+                var client = _client!;
+                var project = (Projects.ItemsSource as IEnumerable<TeamCityProject> ?? [])
+                    .FirstOrDefault(p => p.Id == target.ProjectId);
+                if (project is null)
+                {
+                    var projects = await client.GetProjectsAsync(ct);
+                    project = projects.FirstOrDefault(p => p.Id == target.ProjectId)
+                        ?? throw new InvalidOperationException("The notification's project is no longer accessible.");
+                    Projects.ItemsSource = projects;
+                }
+                var build = await client.GetBuildAsync(target.BuildId, ct);
+                ct.ThrowIfCancellationRequested();
+                if ((Projects.SelectedItem as TeamCityProject)?.Id != project.Id) StopMonitoring();
+                Projects.SelectedItem = project;
+                // Explicit activation must find the row even if both filters
+                // would hide it or the build predates the selected history size.
+                FilterInput.Clear();
+                OnlyReleasedBuilds.IsChecked = false;
+                await LoadConfigurationsAsync(build.ConfigurationId, ct, build);
+                var selected = _buildRows?.FirstOrDefault(b => b.Id == target.BuildId)
+                    ?? throw new InvalidOperationException("The notification build is not in the loaded list.");
+                BuildGrid.SelectedItem = selected;
+                BuildGrid.ScrollIntoView(selected);
+                BuildGrid.Focus();
+                _ = ForegroundWindowActivator.TryActivate(this);
+                SaveSettings();
+            });
+        }
+        catch (Exception ex) { if (!_closed) StatusText.Text = "Could not display notification build: " + ex.Message; }
+        finally
+        {
+            _handlingNotification = false;
+            if (_pendingNotification is not null && _pendingNotification != target) SchedulePendingNotification();
+        }
+    }
+
     private void Window_Closed(object? sender, EventArgs e)
     {
         _closed = true;
+        _downloads.Changed -= UpdateDownloadsButton;
         StopMonitoring();
         _monitorTimer.Tick -= MonitorTimer_Tick;
         _tray?.Dispose();

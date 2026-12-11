@@ -31,12 +31,13 @@
     </DataGrid>
     <StackPanel Grid.Row="3" Margin="0,8,0,8">
       <TextBlock x:Name="StatusText" TextWrapping="Wrap" Margin="0,0,0,5"/>
-      <ProgressBar x:Name="DownloadProgress" Height="8" Minimum="0" Maximum="100" Visibility="Collapsed"/>
+ 
     </StackPanel>
     <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right">
       <Button x:Name="BrowseButton" Content="Browse" Click="Browse_Click" IsEnabled="False"/>
       <Button x:Name="DownloadButton" Content="Download..." Style="{StaticResource PrimaryButtonStyle}" Click="Download_Click" IsEnabled="False"/>
-      <Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" IsEnabled="False"/>
+      <Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" IsEnabled="False" ToolTip="Cancel artifact browsing request"/>
+      <Button x:Name="DownloadsButton" Content="Downloads..." Click="Downloads_Click" ToolTip="Close this browser and manage background downloads"/>
       <Button Content="Close" Click="Close_Click" IsCancel="True"/>
     </StackPanel>
   </Grid>
