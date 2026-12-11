@@ -14,7 +14,21 @@ public interface IKitBuilder
 }
 
 public sealed record KitBuildContext(KitBuildInfo Build, KitReleaseInfo Release,
-    IKitArtifactSource Artifacts);
+    IKitArtifactSource Artifacts)
+{
+    /// <summary>Optional authenticated access to other build configurations on this server.</summary>
+    public IKitRelatedBuildSource? RelatedBuilds { get; init; }
+}
+
+/// <summary>One related build and its independently scoped artifact service.</summary>
+public sealed record KitRelatedBuild(KitBuildInfo Build, IKitArtifactSource Artifacts);
+
+public interface IKitRelatedBuildSource
+{
+    /// <summary>List one page of finished builds of a configuration, newest first, across branches.</summary>
+    Task<IReadOnlyList<KitRelatedBuild>> ListFinishedAsync(string configurationId, int start, int count,
+        CancellationToken cancellationToken = default);
+}
 
 public sealed record KitBuildInfo(string Server, long Id, string ConfigurationId,
     string Configuration, string Version, string BuildNumber, string Branch,

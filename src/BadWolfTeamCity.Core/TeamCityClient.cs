@@ -165,6 +165,18 @@ public sealed class TeamCityClient : IDisposable
         return ParseBuilds(root);
     }
 
+    /// <summary>Read a page of finished builds for an exact configuration across branches.</summary>
+    public async Task<IReadOnlyList<TeamCityBuild>> GetFinishedBuildPageAsync(string configurationId,
+        int start, int count, CancellationToken ct = default)
+    {
+        if (start < 0) throw new ArgumentOutOfRangeException(nameof(start));
+        if (count is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(count));
+        var locator = "buildType:(id:" + Id(configurationId) + "),defaultFilter:false,branch:default:any,state:finished,start:" +
+            start.ToString(CultureInfo.InvariantCulture) + ",count:" + count.ToString(CultureInfo.InvariantCulture);
+        var root = await GetAsync("app/rest/builds" + Query(locator, BuildFields), ct).ConfigureAwait(false);
+        return ParseBuilds(root);
+    }
+
     /// <summary>Retrieve every running build and recently finished builds for the project, across branches.</summary>
     public async Task<IReadOnlyList<TeamCityBuild>> GetMonitorBuildsAsync(string projectId,
         DateTimeOffset finishedSinceUtc, CancellationToken ct = default)

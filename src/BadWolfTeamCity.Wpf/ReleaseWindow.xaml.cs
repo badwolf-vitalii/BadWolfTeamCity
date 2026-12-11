@@ -232,7 +232,10 @@ public partial class ReleaseWindow : Window
         {
             var context = new KitBuildContext(
                 BuildInfo(), ReleaseInfo(release),
-                new KitArtifactSource(client, _buildId, operation.Token));
+                new KitArtifactSource(client, _buildId, operation.Token))
+            {
+                RelatedBuilds = new KitRelatedBuildSource(client, operation.Token)
+            };
 
             // Run on the dispatcher so a provider may show its own UI, but it
             // must use asynchronous I/O and offload blocking or CPU-heavy work.
