@@ -165,6 +165,18 @@ public sealed class TeamCityClient : IDisposable
         return ParseBuilds(root);
     }
 
+    /// <summary>Fetch a build by its stable ID, regardless of branch, state or history limit.</summary>
+    public async Task<TeamCityBuild> GetBuildAsync(long buildId, CancellationToken ct = default)
+    {
+        if (buildId <= 0) throw new ArgumentOutOfRangeException(nameof(buildId));
+        var root = await GetAsync("app/rest/builds/id:" + buildId.ToString(CultureInfo.InvariantCulture) +
+            "?fields=" + Uri.EscapeDataString(BuildFields[6..^1]), ct).ConfigureAwait(false);
+        Require(root, "build");
+        var rows = ParseBuilds(new XElement("builds", root));
+        return rows.Count == 1 && rows[0].Id == buildId ? rows[0] :
+            throw new InvalidDataException("TeamCity did not return the requested build.");
+    }
+
     /// <summary>Read a page of finished builds for an exact configuration across branches.</summary>
     public async Task<IReadOnlyList<TeamCityBuild>> GetFinishedBuildPageAsync(string configurationId,
         int start, int count, CancellationToken ct = default)
@@ -370,6 +382,10 @@ public sealed class TeamCityClient : IDisposable
         if (id <= 0) throw new ArgumentOutOfRangeException(nameof(id));
         return new Uri(Server, "viewLog.html?buildId=" + id.ToString(CultureInfo.InvariantCulture));
     }
+
+    /// <summary>Own an independently disposable download connection to this exact authenticated server.</summary>
+    public TeamCityClient CreateDownloadClient() =>
+        new(Server.AbsoluteUri, _http.DefaultRequestHeaders.Authorization!.Parameter!);
 
     public void Dispose() => _http.Dispose();
 }

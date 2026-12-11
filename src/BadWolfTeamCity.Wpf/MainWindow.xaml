@@ -4,7 +4,7 @@
         Style="{StaticResource AppWindowStyle}"
         Title="BadWolfTeamCity" Height="740" Width="1180"
         MinHeight="480" MinWidth="780" WindowStartupLocation="CenterScreen"
-        Loaded="Window_Loaded" PreviewKeyDown="Window_KeyDown" StateChanged="Window_StateChanged" Closed="Window_Closed">
+        Loaded="Window_Loaded" PreviewKeyDown="Window_KeyDown" StateChanged="Window_StateChanged" Closing="Window_Closing" Closed="Window_Closed">
   <Grid Margin="16">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
@@ -126,6 +126,8 @@
       </DataGrid.Columns>
     </DataGrid>
     <DockPanel Grid.Row="5" Margin="0,8,0,0">
+      <Button x:Name="DownloadsButton" DockPanel.Dock="Right" Content="Downloads..." Click="Downloads_Click"
+              ToolTip="Manage background artifact downloads (Ctrl+J)" Margin="8,0,0,0" Visibility="Collapsed"/>
       <ProgressBar x:Name="BusyIndicator" DockPanel.Dock="Right" IsIndeterminate="True"
                    Width="100" Height="5" Visibility="Collapsed"/>
       <TextBlock x:Name="StatusText" Text="Enter the server URL and access token." TextWrapping="Wrap"/>

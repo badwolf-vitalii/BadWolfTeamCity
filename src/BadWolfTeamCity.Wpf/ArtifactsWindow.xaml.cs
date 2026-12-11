@@ -12,16 +12,19 @@ public partial class ArtifactsWindow : Window
 {
     private readonly TeamCityClient _client;
     private readonly TeamCityBuild _build;
+    private readonly ArtifactDownloadManager _downloads;
+    internal bool ShowDownloadsRequested { get; private set; }
     private readonly List<Folder> _folders = new() { new("/", null) };
     private CancellationTokenSource? _operation;
     private bool _initialized;
     private bool _closeRequested;
     private sealed record Folder(string Name, string? Href);
 
-    public ArtifactsWindow(TeamCityClient client, TeamCityBuild build)
+    internal ArtifactsWindow(TeamCityClient client, TeamCityBuild build, ArtifactDownloadManager downloads)
     {
         _client = client;
         _build = build;
+        _downloads = downloads;
         InitializeComponent();
         BuildLabel.Text = $"{build.Configuration} — {build.Number}";
         _initialized = true;
@@ -49,7 +52,6 @@ public partial class ArtifactsWindow : Window
         finally
         {
             _operation = null;
-            DownloadProgress.Visibility = Visibility.Collapsed;
             UpdateButtons();
             if (_closeRequested) Close();
         }
@@ -85,13 +87,13 @@ public partial class ArtifactsWindow : Window
         if (_operation is not null || e.OriginalSource is not DependencyObject source ||
             ItemsControl.ContainerFromElement(FilesGrid, source) is not DataGridRow ||
             FilesGrid.SelectedItem is not TeamCityArtifact item) return;
-        if (item.CanDownload) await DownloadAsync();
+        if (item.CanDownload) QueueDownload();
         else if (item.CanBrowse) await BrowseAsync();
     }
 
-    private async void Download_Click(object sender, RoutedEventArgs e) => await DownloadAsync();
+    private void Download_Click(object sender, RoutedEventArgs e) => QueueDownload();
 
-    private async Task DownloadAsync()
+    private void QueueDownload()
     {
         if (_operation is not null || FilesGrid.SelectedItem is not TeamCityArtifact { CanDownload: true } artifact) return;
         var invalid = Path.GetInvalidFileNameChars();
@@ -105,24 +107,18 @@ public partial class ArtifactsWindow : Window
             OverwritePrompt = true
         };
         if (dialog.ShowDialog(this) != true) return;
-        await RunAsync("Downloading " + artifact.Name + "...", async ct =>
+        try
         {
-            DownloadProgress.Value = 0;
-            DownloadProgress.IsIndeterminate = true;
-            DownloadProgress.Visibility = Visibility.Visible;
-            var progress = new Progress<ArtifactDownloadProgress>(p =>
-            {
-                if (_operation is null || _operation.Token != ct || ct.IsCancellationRequested) return;
-                DownloadProgress.IsIndeterminate = p.TotalBytes is not > 0;
-                if (p.TotalBytes is > 0)
-                    DownloadProgress.Value = Math.Clamp(100d * p.BytesReceived / p.TotalBytes.Value, 0, 100);
-                StatusText.Text = p.TotalBytes.HasValue
-                    ? $"Downloading {artifact.Name}: {p.BytesReceived:N0} / {p.TotalBytes.Value:N0} bytes"
-                    : $"Downloading {artifact.Name}: {p.BytesReceived:N0} bytes";
-            });
-            await _client.DownloadArtifactAsync(_build.Id, artifact, dialog.FileName, progress, ct);
-            StatusText.Text = "Saved: " + dialog.FileName;
-        });
+            _downloads.Start(_client, _build, artifact, dialog.FileName);
+            StatusText.Text = "Downloading " + artifact.Name + " in the background. Open Downloads to manage it.";
+        }
+        catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    private void Downloads_Click(object sender, RoutedEventArgs e)
+    {
+        ShowDownloadsRequested = true;
+        Close();
     }
 
     private void Selection_Changed(object sender, SelectionChangedEventArgs e) => UpdateButtons();
@@ -137,6 +133,7 @@ public partial class ArtifactsWindow : Window
         FilesGrid.IsEnabled = idle;
         BrowseButton.IsEnabled = idle && selected?.CanBrowse == true;
         DownloadButton.IsEnabled = idle && selected?.CanDownload == true;
+        DownloadsButton.IsEnabled = idle;
         CancelButton.IsEnabled = !idle && !_operation!.IsCancellationRequested;
     }
 
